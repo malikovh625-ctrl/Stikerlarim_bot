@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 import threading
@@ -243,6 +244,8 @@ def main():
     app.add_handler(CallbackQueryHandler(on_pack, pattern=r"^pack$"))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     log.info("Bot ishga tushdi")
+    # Yangi Python versiyalarida event loop o'zi yaratilmaydi
+    asyncio.set_event_loop(asyncio.new_event_loop())
     app.run_polling()
 
 
