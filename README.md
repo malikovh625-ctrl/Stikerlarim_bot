@@ -1,14 +1,16 @@
 # Emoji-stiker bot
 
 Foydalanuvchi o'z qiyofasini tugmalar bilan tanlaydi (teri, soch turi va rangi, ko'z rangi,
-ko'zoynak/kepka/soqol/mo'ylov, kiyim rangi). Bot esa shu qiyofada 6 xil kayfiyatdagi
-stiker yasab beradi: 😀 😂 😍 😢 😡 😮 — va xohlasa o'z stiker paketiga qo'shadi.
+ko'zoynak/kepka/soqol/mo'ylov, kiyim rangi), so'ng ismini yozadi. Bot shu qiyofada 11 xil
+kayfiyatdagi stiker yasaydi va tagiga izoh yozadi, masalan: «Malohat hafa bo'ldi».
+Stikerlarni o'z paketiga qo'shish mumkin.
 
 Rasmlar tashqi xizmatsiz, Pillow bilan bevosita chiziladi.
 
 ## Fayllar
 - `bot.py` — Telegram bot
-- `avatar.py` — qiyofani chizish
+- `avatar.py` — qiyofani va izohni chizish
+- `font.ttf` — izoh uchun shrift (DejaVu Sans Bold)
 - `requirements.txt`
 
 ## Ishga tushirish (Render)

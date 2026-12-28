@@ -29,6 +29,7 @@ log = logging.getLogger("emoji-bot")
 
 TOKEN = os.environ["BOT_TOKEN"]
 PREVIEW_BG = (235, 240, 250)
+MAX_NAME = 16
 
 # (kalit, savol, [(tugma, qiymat), ...], qatorda nechta tugma)
 STEPS = [
@@ -46,6 +47,7 @@ STEPS = [
     ("shirt", "6/6. Kiyim rangini tanlang",
      [("🔴", "red"), ("🔵", "blue"), ("🟢", "green"), ("🟡", "yellow"), ("⚫", "black"), ("🟣", "purple")], 3),
 ]
+NAME_IDX = len(STEPS)  # ism so'raladigan qadam
 
 
 def preview_png(cfg):
@@ -67,21 +69,29 @@ def step_markup(idx):
     return InlineKeyboardMarkup(rows)
 
 
+def name_markup():
+    return InlineKeyboardMarkup([[InlineKeyboardButton("⬅️ Orqaga", callback_data=f"b:{NAME_IDX}")]])
+
+
 def final_markup():
     return InlineKeyboardMarkup(
         [
             [InlineKeyboardButton("✅ Stikerlarni yasash", callback_data="gen")],
+            [InlineKeyboardButton("✏️ Ismni o'zgartirish", callback_data="rename")],
             [InlineKeyboardButton("🔄 Qaytadan", callback_data="restart")],
         ]
     )
 
 
 def caption_for(idx):
-    return STEPS[idx][1] if idx < len(STEPS) else "Tayyor! Qiyofangiz yoqdimi? 😎"
+    if idx < len(STEPS):
+        return STEPS[idx][1]
+    return "Ismingizni yozib yuboring ✍️\nMasalan: Malohat\n\nStikerlar tagida shu ism bilan izoh yoziladi."
 
 
 async def start_flow(chat_id, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["cfg"] = dict(avatar.DEFAULT_CFG)
+    context.user_data["await_name"] = False
     await context.bot.send_photo(
         chat_id,
         photo=preview_png(context.user_data["cfg"]),
@@ -92,16 +102,22 @@ async def start_flow(chat_id, context: ContextTypes.DEFAULT_TYPE):
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
-        "Salom! Men sizning qiyofangizdagi emoji-stikerlarni yasab beraman.\n"
-        "Pastdagi tugmalar bilan teri, soch, ko'z va boshqalarni tanlang, "
-        "men esa 6 xil kayfiyatdagi stiker tayyorlayman: 😀 😂 😍 😢 😡 😮"
+        "Salom! Men sizning qiyofangizda emoji-stikerlar yasab beraman.\n"
+        "Avval qiyofangizni tanlaysiz, so'ng ismingizni yozasiz. "
+        "Men esa har xil kayfiyatdagi stikerlar tayyorlayman, tagida izoh bilan, "
+        "masalan: «Malohat hafa bo'ldi»."
     )
     await start_flow(update.effective_chat.id, context)
 
 
 async def show_step(q, context, idx):
     cfg = context.user_data["cfg"]
-    markup = step_markup(idx) if idx < len(STEPS) else final_markup()
+    if idx < len(STEPS):
+        markup = step_markup(idx)
+        context.user_data["await_name"] = False
+    else:
+        markup = name_markup()
+        context.user_data["await_name"] = True
     await q.edit_message_media(
         media=InputMediaPhoto(media=preview_png(cfg), caption=caption_for(idx)),
         reply_markup=markup,
@@ -136,22 +152,55 @@ async def on_restart(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
     context.user_data["cfg"] = dict(avatar.DEFAULT_CFG)
+    context.user_data.pop("name", None)
     await show_step(q, context, 0)
+
+
+async def on_rename(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    context.user_data["await_name"] = True
+    await q.message.reply_text("Yangi ismni yozib yuboring ✍️")
+
+
+async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if context.user_data.get("await_name") and "cfg" in context.user_data:
+        name = " ".join((update.message.text or "").split())[:MAX_NAME]
+        if not name:
+            await update.message.reply_text("Ismni matn bilan yozing.")
+            return
+        context.user_data["name"] = name
+        context.user_data["await_name"] = False
+        cfg = context.user_data["cfg"]
+        sample = avatar.EMOTIONS[3]  # "hafa bo'ldi" namunasi
+        png = avatar.to_png(
+            avatar.render(cfg, sample[0], bg=PREVIEW_BG, caption=sample[2].format(n=name))
+        )
+        await update.message.reply_photo(
+            photo=png,
+            caption=f"Namuna. Hammasi tayyor, {name}! Stikerlarni yasaymizmi?",
+            reply_markup=final_markup(),
+        )
+        return
+    await start_flow(update.effective_chat.id, context)
 
 
 async def on_generate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     cfg = context.user_data.get("cfg")
-    if not cfg:
-        await q.answer("Avval qiyofani tanlang.", show_alert=True)
+    name = context.user_data.get("name")
+    if not cfg or not name:
+        await q.answer("Avval qiyofa va ismni kiriting.", show_alert=True)
         return
     await q.answer("Stikerlar yasalmoqda...")
+    await context.bot.send_message(q.message.chat_id, "Stikerlar yasalmoqda, biroz kuting... ⏳")
 
     stickers = []
-    for emo, emoji in avatar.EMOTIONS:
-        webp = avatar.to_webp(avatar.render(cfg, emo))
+    for emo, emoji, template in avatar.EMOTIONS:
+        webp = avatar.to_webp(avatar.render(cfg, emo, caption=template.format(n=name)))
         stickers.append((webp, emoji))
         await context.bot.send_sticker(q.message.chat_id, sticker=webp)
+        await asyncio.sleep(0.4)
     context.user_data["stickers"] = stickers
 
     kb = InlineKeyboardMarkup(
@@ -212,10 +261,6 @@ async def on_pack(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await q.message.reply_text(f"Qo'shildi! Paketingiz: https://t.me/addstickers/{name}")
 
 
-async def on_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await start_flow(update.effective_chat.id, context)
-
-
 class Ping(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -239,6 +284,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_option, pattern=r"^o:"))
     app.add_handler(CallbackQueryHandler(on_back, pattern=r"^b:"))
     app.add_handler(CallbackQueryHandler(on_restart, pattern=r"^restart$"))
+    app.add_handler(CallbackQueryHandler(on_rename, pattern=r"^rename$"))
     app.add_handler(CallbackQueryHandler(on_generate, pattern=r"^gen$"))
     app.add_handler(CallbackQueryHandler(on_new, pattern=r"^new$"))
     app.add_handler(CallbackQueryHandler(on_pack, pattern=r"^pack$"))
