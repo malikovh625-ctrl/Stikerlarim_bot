@@ -21,6 +21,7 @@ from telegram.ext import (
     filters,
 )
 
+import ai
 import avatar
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
@@ -199,14 +200,25 @@ async def on_back(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 
 def _build_all(cfg, name):
-    items, emojis = [], []
+    items = [None] * 40
+    ai_sheets = 0
+    if ai.enabled() and ai.budget_ok():
+        for k in range(4):
+            try:
+                cuts = ai.cut_stickers(ai.generate_sheet(cfg, k))
+                for j in range(10):
+                    i = k * 10 + j
+                    items[i] = ai.compose(cuts[j], avatar.STICKERS[i][2], name)
+                ai_sheets += 1
+            except Exception:
+                log.exception("AI varaq %s yasalmadi, oddiy variant ishlatiladi", k + 1)
     for i in range(40):
-        im, emoji = avatar.make_sticker(cfg, name, i)
-        items.append(im)
-        emojis.append(emoji)
+        if items[i] is None:
+            items[i] = avatar.make_sticker(cfg, name, i)[0]
+    emojis = [avatar.STICKERS[i][4] for i in range(40)]
     webps = [avatar.to_webp(im) for im in items]
     sheet = avatar.to_jpeg(avatar.sticker_sheet(items, cols=8, cell=170), 85)
-    return webps, emojis, sheet
+    return webps, emojis, sheet, ai_sheets
 
 
 async def on_generate(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -222,9 +234,10 @@ async def on_generate(update: Update, context: ContextTypes.DEFAULT_TYPE):
     ud["busy"] = True
     await q.answer("Tayyorlanmoqda...")
     chat_id = q.message.chat_id
-    await context.bot.send_message(chat_id, "40 ta stiker tayyorlanmoqda, bir daqiqacha kuting... ⏳")
+    await context.bot.send_message(chat_id, "40 ta stiker tayyorlanmoqda, 1–4 daqiqa kuting... ⏳")
     try:
-        webps, emojis, sheet = await asyncio.to_thread(_build_all, dict(cfg), name)
+        webps, emojis, sheet, ai_sheets = await asyncio.to_thread(_build_all, dict(cfg), name)
+        log.info("AI varaqlar: %s/4", ai_sheets)
         await context.bot.send_photo(chat_id, photo=sheet, caption="Stikerlaringiz namunasi 👇")
 
         user_id = q.from_user.id
