@@ -138,6 +138,13 @@ def _poly_mask(pts):
     return m
 
 
+def _smooth_poly(pts, blur=16):
+    m = Image.new("L", (S, S), 0)
+    ImageDraw.Draw(m).polygon(pts, fill=255)
+    m = m.filter(ImageFilter.GaussianBlur(blur)).point(lambda v: 255 if v > 128 else 0)
+    return m.filter(ImageFilter.GaussianBlur(1.2))
+
+
 def _paint(img, color, mask):
     img.paste(Image.new("RGBA", (S, S), tuple(color)[:3] + (255,)), (0, 0), mask)
 
@@ -226,9 +233,10 @@ def _hair_front(img, d, style, hair):
         return
     if style == "side":
         pts = [(0, 0), (1024, 0), (1024, 520), (795, 520), (748, 410), (660, 345), (540, 360), (420, 405), (300, 430), (229, 520), (0, 520)]
-        d.ellipse((268, 105, 756, 395), fill=hair)
+        _paint(img, hair, _smooth_poly([(250, 430), (252, 310), (292, 215), (372, 150), (480, 112), (610, 118), (705, 160), (762, 240), (785, 340), (790, 440)]))
         _paint(img, hair, ImageChops.multiply(head14, _poly_mask(pts)))
-        d.arc((330, 150, 700, 380), 200, 290, fill=lighter, width=18)
+        d.arc((320, 135, 720, 400), 205, 285, fill=lighter, width=18)
+        d.arc((300, 190, 640, 440), 215, 265, fill=shade(hair, 0.7), width=10)
         return
     if style == "flat":
         pts = [(0, 0), (1024, 0), (1024, 520), (795, 520), (745, 415), (512, 385), (279, 415), (229, 520), (0, 520)]
@@ -288,7 +296,7 @@ def _beard(img, d, style, bcol, face):
         pts = [(0, 1024), (1024, 1024), (1024, 520), (790, 520), (730, 640), (600, 668), (512, 650), (424, 668), (294, 640), (234, 520), (0, 520)]
         m = ImageChops.multiply(hm, _poly_mask(pts))
         if style == "fullL":
-            d.polygon([(268, 640), (756, 640), (700, 860), (512, 930), (324, 860)], fill=bcol)
+            _paint(img, bcol, _smooth_poly([(262, 600), (762, 600), (744, 790), (690, 890), (512, 945), (334, 890), (280, 790)], 22))
         _paint(img, bcol, m)
         d.ellipse((440, 650, 584, 705), fill=face)  # og'iz atrofi
         d.arc((440, 560, 584, 640), 200, 340, fill=bcol, width=26)  # mo'ylov
@@ -297,7 +305,7 @@ def _beard(img, d, style, bcol, face):
         return
     if style == "stub":
         pts = [(0, 1024), (1024, 1024), (1024, 540), (790, 540), (730, 645), (512, 600), (294, 645), (234, 540), (0, 540)]
-        m = ImageChops.multiply(hm, _poly_mask(pts)).point(lambda v: int(v * 0.42))
+        m = ImageChops.multiply(_head_mask(0), _poly_mask(pts)).point(lambda v: int(v * 0.42))
         _paint(img, bcol, m)
         return
     if style in ("mus", "musL", "hbar", "fu", "vdyke", "circle", "goat", "soul"):
@@ -390,6 +398,9 @@ def render_bust(cfg, emo="happy", body=True):
     d.ellipse((729, 440, 809, 560), fill=face)
     d.ellipse((237, 200, 787, 780), fill=face)
     d.arc((482, 545, 542, 585), 20, 160, fill=shade(face, 0.86), width=8)
+    if c["hat"] == 23:  # balaklava: yuz belgilari ustiga chiziladi
+        _paste_sprite(img, asset("assets/hat_23.png"), 512, width=560, top=118)
+        d = ImageDraw.Draw(img)
 
     lx, rx, ey = 410, 614, 500
     ecols = ecol if isinstance(ecol[0], tuple) else (ecol, ecol)
@@ -511,7 +522,8 @@ def render_bust(cfg, emo="happy", body=True):
         d = ImageDraw.Draw(img)
 
     # soch (oldi)
-    _hair_front(img, d, style, hair)
+    if c["hat"] != 23:
+        _hair_front(img, d, style, hair)
     d = ImageDraw.Draw(img)
 
     # ko'zoynak
@@ -520,11 +532,14 @@ def render_bust(cfg, emo="happy", body=True):
         _paste_sprite(img, g, 512, width=540, cy=ey + 6)
 
     # bosh kiyim
-    if c["hat"]:
+    if c["hat"] and c["hat"] != 23:
         no = c["hat"]
         hat = asset(f"assets/hat_{no}.png")
         if no == 23:
-            _paste_sprite(img, hat, 512, width=640, top=170)
+            pass
+        elif no in (15, 24):
+            hw_, hh_ = hat.size
+            _paste_sprite(img, hat.crop((0, 0, hw_, int(hh_ * 0.6))), 512, width=820, bottom=385)
         else:
             width, bottom = HAT_POS.get(no, HAT_DEFAULT)
             _paste_sprite(img, hat, 512, width=width, bottom=bottom)
@@ -576,40 +591,42 @@ def render_look(cfg, emo="happy"):
     W, H = 900, 1200
     img = Image.new("RGBA", (W, H), (220, 238, 244, 255))
     dd = ImageDraw.Draw(img)
-    # yumshoq fon
     for k in range(0, 6):
-        dd.ellipse((-200 + k * 20, 760 + k * 12, W + 200 - k * 20, 1280 - k * 4), fill=(205 + k * 3, 228 + k * 2, 236 + k, 255))
+        dd.ellipse((-200 + k * 20, 780 + k * 12, W + 200 - k * 20, 1300 - k * 4), fill=(205 + k * 3, 228 + k * 2, 236 + k, 255))
 
-    # gavda (forma)
     full = asset(f"assets/outfit_{c['outfit']}.png")
     fw, fh = full.size
-    top_part = full.crop((0, 0, fw, int(fh * 0.84)))
-    tw = 340
-    th = int(top_part.size[1] * tw / fw)
+    top_part = full.crop((0, 0, fw, int(fh * 0.78)))
+    sc = min(400 / fw, 430 / top_part.size[1])
+    tw = int(fw * sc)
+    th = int(top_part.size[1] * sc)
     body = top_part.resize((tw, th), Image.LANCZOS).filter(ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2))
-    body_top = 470
-    # oyoqlar
-    pcol = LEGS.get(c["outfit"]) or _sample_color(top_part)
-    leg_top = body_top + th - 40
-    for lx in (375, 525):
-        dd.rounded_rectangle((lx - 52, leg_top, lx + 52, 985), radius=30, fill=pcol + (255,), outline=shade(pcol, 0.6) + (255,), width=5)
+    body_top = 478
+    pcol = LEGS.get(c["outfit"]) or _sample_color(top_part, 0.6, 0.78)
+    leg_top = min(body_top + th - 50, 930)
+    for lx in (418, 482):
+        dd.rectangle((lx - 30, leg_top, lx + 30, 960), fill=pcol + (255,))
     img.alpha_composite(body, (450 - tw // 2, body_top))
-    # poyabzal
+    skin = SKIN[c["skin"] - 1]
+    dd = ImageDraw.Draw(img)
+
     shoe = asset(f"assets/shoes_{c['shoes']}.png")
-    sw = 230
+    sw = 210
     sh = int(shoe.size[1] * sw / shoe.size[0])
     s1 = shoe.resize((sw, sh), Image.LANCZOS).filter(ImageFilter.UnsharpMask(radius=2, percent=60, threshold=2))
     s2 = s1.transpose(Image.FLIP_LEFT_RIGHT)
-    img.alpha_composite(s2, (375 - sw // 2 - 28, 985 - sh // 2 - 6))
-    img.alpha_composite(s1, (525 - sw // 2 + 28, 985 - sh // 2 - 6))
+    img.alpha_composite(s2, (405 - sw // 2 - 36, 975 - sh // 2 - 18))
+    img.alpha_composite(s1, (495 - sw // 2 + 36, 975 - sh // 2 - 18))
 
-    # bosh
     bust = render_bust(cfg, emo, body=False)
     head = bust.crop((130, 20, 894, 850))
     hw = 430
     hh = int(head.size[1] * hw / head.size[0])
     head = head.resize((hw, hh), Image.LANCZOS)
-    img.alpha_composite(head, (450 - hw // 2, 70))
+    nk = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    ImageDraw.Draw(nk).rectangle((424, 440, 476, 520), fill=shade(skin, 0.86) + (255,))
+    img.alpha_composite(nk)
+    img.alpha_composite(head, (450 - hw // 2, 40))
     return img.convert("RGB")
 
 
