@@ -23,6 +23,7 @@ from telegram.ext import (
 
 import ai
 import avatar
+import yozuv
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
 log = logging.getLogger("emoji-bot")
@@ -132,7 +133,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["cfg"] = dict(avatar.DEFAULT_CFG)
     await update.message.reply_text(
         "Salom! 👋 Men sizning qiyofangizda 40 ta stiker yasab beraman.\n"
-        "Avval qiyofangizni tanlaysiz, so'ng stikerlarni tayyorlayman."
+        "Avval qiyofangizni tanlaysiz, so'ng stikerlarni tayyorlayman.\n\n"
+        "✨ Animatsiyali yozuv kerakmi? /yozuv ni bosing."
     )
     await go(context, update.effective_chat.id, "name")
 
@@ -302,6 +304,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_back, pattern=r"^b:"))
     app.add_handler(CallbackQueryHandler(on_generate, pattern=r"^gen$"))
     app.add_handler(CallbackQueryHandler(on_new, pattern=r"^new$"))
+    yozuv.register(app)
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text))
     log.info("Bot ishga tushdi")
     # Yangi Python versiyalarida event loop o'zi yaratilmaydi
