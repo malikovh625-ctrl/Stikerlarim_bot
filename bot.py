@@ -486,6 +486,74 @@ class Picture:
         return out
 
 
+# ================================================================ videodan
+SHAPES = [("⭕ Doira", "🎬"), ("🏅 Oltin ramka", "⭐"), ("❤️ Yurak", "❤️"), ("🎞 To'liq kadr", "🎬")]
+
+
+def shape_layers(shape, w, h):
+    """Shaffoflik niqobi va ustiga tushadigan ramka."""
+    k = 4
+    m, top = Image.new("L", (w * k, h * k)), Image.new("RGBA", (w * k, h * k))
+    d = ImageDraw.Draw(m)
+    W, H = w * k, h * k
+    if shape == 2:
+        pts = [(16 * math.sin(a) ** 3 / 16.6, -(13 * math.cos(a) - 5 * math.cos(2 * a) - 2 * math.cos(3 * a) - math.cos(4 * a)) / 14.8) for a in [i * math.pi / 90 for i in range(180)]]
+        p = [(W / 2 + x * W / 2, H * .47 + y * H / 2) for x, y in pts]
+        d.polygon(p, fill=255)
+        ImageDraw.Draw(top).line(p + p[:2], fill=(255, 60, 100, 255), width=max(4, W // 28), joint="curve")
+    elif shape == 3:
+        d.rounded_rectangle((0, 0, W - 1, H - 1), min(W, H) // 9, fill=255)
+    else:
+        d.ellipse((2, 2, W - 3, H - 3), fill=255)
+        if shape == 1:
+            t = ImageDraw.Draw(top)
+            for f, c in ((0, (120, 66, 0)), (.008, (255, 214, 82)), (.03, (255, 246, 190)), (.042, (240, 160, 24)), (.062, (120, 66, 0))):
+                q = W * f
+                t.ellipse((q + 2, q + 2, W - q - 3, H - q - 3), outline=c + (255,), width=max(2, int(W * (.07 - f))))
+    return m.resize((w, h), Image.LANCZOS), top.resize((w, h), Image.LANCZOS)
+
+
+def clip_video(raw, shape, kind, seconds):
+    """Videoning 3 soniyasidan stiker yoki emoji yasaydi."""
+    emoji = kind == "e"
+    S = 100 if emoji else 512
+    speed = 1.0
+    if seconds and 3 <= seconds <= 5:              # 3-5 soniyalisi to'liq sig'sin
+        speed = 2.85 / (seconds + .4)
+    with tempfile.TemporaryDirectory() as d:
+        src, mid, out = (os.path.join(d, n) for n in ("in", "mid.raw", "out.raw"))
+        with open(src, "wb") as f:
+            f.write(raw)
+        if shape == 3:
+            vf = f"scale={S}:{S}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+        else:                                         # yuz odatda yuqoriroqda bo'ladi
+            vf = f"crop='min(iw,ih)':'min(iw,ih)':(iw-ow)/2:(ih-oh)*0.3,scale={S}:{S}"
+        # yakuniy o'lchamni bilish uchun PNG kadr
+        one = os.path.join(d, "one.png")
+        subprocess.run([ffmpeg_path(), "-y", "-v", "error", "-i", src, "-vf", vf, "-frames:v", "1", one], check=True, capture_output=True, timeout=300)
+        w, h = Image.open(one).size
+        subprocess.run([ffmpeg_path(), "-y", "-v", "error", "-threads", "1", "-t", "6", "-i", src, "-an", "-vf", f"setpts={speed:.4f}*(PTS-STARTPTS),fps={FPS},{vf},setsar=1",
+                        "-t", "2.9", "-f", "rawvideo", "-pix_fmt", "rgb24", mid], check=True, capture_output=True, timeout=600)
+        W, H = (S, S) if emoji else (w, h)
+        mask, top = shape_layers(shape, w, h)
+        n = 0
+        with open(mid, "rb") as a, open(out, "wb") as b:
+            while len(buf := a.read(w * h * 3)) == w * h * 3:
+                im = Image.frombytes("RGB", (w, h), buf).convert("RGBA")
+                im.putalpha(mask)
+                im.alpha_composite(top)
+                if (W, H) != (w, h):
+                    big = Image.new("RGBA", (W, H))
+                    big.paste(im, ((W - w) // 2, (H - h) // 2))
+                    im = big
+                b.write(im.tobytes())
+                n += 1
+        if n < 3:
+            raise ValueError("Videoda kadr topilmadi")
+        limit = 63_000 if emoji else 250_000
+        return [encode(out, W, H, limit, rates=(150, 100, 60) if emoji else (600, 420, 260))]
+
+
 # ================================================================ video
 def ffmpeg_path():
     try:
@@ -499,12 +567,12 @@ def ffmpeg_path():
     return imageio_ffmpeg.get_ffmpeg_exe()
 
 
-def encode(src, w, h, limit):
+def encode(src, w, h, limit, rates=None):
     out = src + ".webm"
     blob = b""
-    for crf in (26, 36, 46, 56, 63):
+    for crf, rate in [(30, f"{k}k") for k in rates] if rates else [(c, "0") for c in (26, 36, 46, 56, 63)]:
         subprocess.run([ffmpeg_path(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{w}x{h}", "-r", str(FPS),
-                        "-i", src, "-an", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", str(crf), "-b:v", "0",
+                        "-i", src, "-an", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", str(crf), "-b:v", rate,
                         "-deadline", "good", "-cpu-used", "5", "-threads", "1", "-auto-alt-ref", "0", out],
                        check=True, capture_output=True, timeout=600)
         with open(out, "rb") as f:
@@ -569,7 +637,8 @@ def catalog(text):
 KW = dict(read_timeout=120, write_timeout=120, connect_timeout=30, pool_timeout=60)
 HELLO = ("Salom! 👋 Men yozuvingizdan harakatlanadigan 💎 Premium emoji va 🎟 stiker yasayman.\n\n"
          "✍️ Ismingiz yoki istalgan so'zni yozing. Masalan: Yanvar\n"
-         "🖼 Yoki rasm yuboring, uni ham harakatga keltiraman.")
+         "🖼 Yoki rasm yuboring, uni harakatga keltiraman.\n"
+         "🎬 Yoki 3–5 soniyalik video yuboring, undan stiker yasayman.")
 
 
 def main():
@@ -604,7 +673,7 @@ def main():
         if len(text) > MAX_LEN:
             await context.bot.send_message(chat_id, f"Biroz uzun ekan. {MAX_LEN} belgigacha yozing ✍️")
             return
-        context.user_data.update(text=text, photo=None, style=None)
+        context.user_data.update(text=text, photo=None, clip=None, style=None)
         await context.bot.send_chat_action(chat_id, "upload_photo")
         try:
             await show_styles(context, chat_id, text)
@@ -619,23 +688,37 @@ def main():
         if (f.file_size or 0) > 10_000_000:
             await context.bot.send_message(chat_id, "Rasm juda katta. 10 MB dan kichigini yuboring.")
             return
-        context.user_data.update(photo=f.file_id, text=None, style=None)
+        context.user_data.update(photo=f.file_id, text=None, clip=None, style=None)
         kb = KB([[B(MOTIONS[i][0], callback_data=f"m:{i}") for i in p] for p in ((0, 1), (2, 3))])
         await context.bot.send_message(chat_id, "Zo'r rasm! Qanday harakatlansin? 👇", reply_markup=kb)
+
+    async def on_video(update, context):
+        m = update.message
+        f = m.video or m.video_note or m.animation or m.document
+        chat_id = update.effective_chat.id
+        if (f.file_size or 0) > 19_000_000:
+            await context.bot.send_message(chat_id, "Video juda katta. 20 MB dan kichik, 3–5 soniyalik video yuboring.")
+            return
+        sec = getattr(f, "duration", None)
+        sec = sec.total_seconds() if hasattr(sec, "total_seconds") else sec
+        context.user_data.update(clip=f.file_id, clip_sec=sec, photo=None, text=None, style=None)
+        kb = KB([[B(SHAPES[i][0], callback_data=f"v:{i}") for i in p] for p in ((0, 1), (2, 3))])
+        note = "\nVideo uzunroq ekan, boshidagi 3 soniyasini olaman." if sec and sec > 5 else ""
+        await context.bot.send_message(chat_id, "Zo'r video! Qanday shaklda bo'lsin? 👇" + note, reply_markup=kb)
 
     async def on_pick(update, context):
         q, ud = update.callback_query, context.user_data
         await q.answer()
         chat_id = q.message.chat_id
         what, val = q.data.split(":")
-        if not ud.get("text" if what == "s" else "photo"):
+        if not ud.get({"s": "text", "m": "photo", "v": "clip"}[what]):
             await context.bot.send_message(chat_id, HELLO)
             return
         ud["style"] = val
         if what == "s":
             name = "12 xil uslub" if val == "all" else f"{STYLES[int(val)]['emo']} {STYLES[int(val)]['name']}"
         else:
-            name = MOTIONS[int(val)][0]
+            name = (MOTIONS if what == "m" else SHAPES)[int(val)][0]
         await context.bot.send_message(chat_id, f"Tanlandi: {name}\n\nNima yasaymiz?\n💎 Premium emoji: ishlatish uchun Telegram Premium kerak\n🎟 Stiker: hammada ishlaydi",
                                        reply_markup=kind_kb("again"))
 
@@ -684,7 +767,8 @@ def main():
         q, ud, bot = update.callback_query, context.user_data, context.bot
         chat_id, uid, kind = q.message.chat_id, q.from_user.id, q.data[2]
         text, photo, style = ud.get("text"), ud.get("photo"), ud.get("style")
-        if style is None or not (text or photo):
+        clip, sec = ud.get("clip"), ud.get("clip_sec")
+        if style is None or not (text or photo or clip):
             await q.answer()
             await bot.send_message(chat_id, HELLO)
             return
@@ -695,12 +779,12 @@ def main():
         await q.answer()
         msg = None
         try:
-            msg = await bot.send_message(chat_id, "Navbatga qo'yildi... ⏳" if lock.locked() else "Yasayapman... ⏳ 5–10 daqiqa kuting." if style == "all" else "Yasayapman... ⏳ 1–2 daqiqa kuting.")
+            msg = await bot.send_message(chat_id, "Navbatga qo'yildi... ⏳" if lock.locked() else "Yasayapman... ⏳ 5–10 daqiqa kuting." if style == "all" else "Yasayapman... ⏳ 2–4 daqiqa kuting." if clip else "Yasayapman... ⏳ 1–2 daqiqa kuting.")
             async with lock:
                 jobs = range(len(STYLES)) if style == "all" else [int(style)]
                 raw = None
-                if photo:
-                    raw = bytes(await (await bot.get_file(photo, **KW)).download_as_bytearray(**KW))
+                if photo or clip:
+                    raw = bytes(await (await bot.get_file(photo or clip, **KW)).download_as_bytearray(**KW))
                 pack = None
                 for i, j in enumerate(jobs):
                     if len(jobs) > 1:
@@ -708,7 +792,9 @@ def main():
                             await msg.edit_text(f"Yasayapman... ⏳ {i + 1}/{len(jobs)}: {STYLES[j]['name']}")
                         except Exception:
                             pass
-                    if photo:
+                    if clip:
+                        vids, emo = await asyncio.to_thread(clip_video, raw, j, kind, sec), SHAPES[j][1]
+                    elif photo:
                         scene = await asyncio.to_thread(Picture, raw, j, 200 if kind == "e" else 512)
                         vids, emo = await asyncio.to_thread(make_videos, scene, 1 if kind == "e" else 0), MOTIONS[j][1]
                     else:
@@ -774,10 +860,11 @@ def main():
     app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(setup).build()
     app.add_handler(CommandHandler(["start", "help", "new", "yozuv"], start))
     app.add_handler(CommandHandler("rtz", on_rtz, block=False))
-    app.add_handler(CallbackQueryHandler(on_pick, pattern=r"^(s:(\d+|all)|m:\d)$"))
+    app.add_handler(CallbackQueryHandler(on_pick, pattern=r"^(s:(\d+|all)|m:\d|v:\d)$"))
     app.add_handler(CallbackQueryHandler(on_make, pattern=r"^k:[es]$", block=False))
     app.add_handler(CallbackQueryHandler(on_again, pattern=r"^again$"))
     app.add_handler(CallbackQueryHandler(on_new, pattern=r"^new$"))
+    app.add_handler(MessageHandler(filters.VIDEO | filters.VIDEO_NOTE | filters.ANIMATION | filters.Document.VIDEO, on_video))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text, block=False))
     log.info("Bot ishga tushdi")
