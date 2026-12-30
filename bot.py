@@ -6,6 +6,7 @@ import logging
 import math
 import os
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -60,8 +61,33 @@ STYLES = [
     dict(name="Bahor", emo="🌸", font="comic.ttf", fill=("v", "#e8ff9a", "#6fdc4a", "#1f9e46"), ol=(.05, "#0b5128"), ex="#06331a", fx="flower"),
     dict(name="Koinot", emo="🌌", font="mont.ttf", fill=("space",), ol=(.05, "#7ef0ff"), ex="#120a3a", fx="spark"),
     dict(name="Bayram", emo="🎉", font="comic.ttf", fill=("multi",), ol=(.07, "#ffffff"), ex="#26306b", fx="confetti", move="jump"),
+    dict(name="Klip", emo="🎬", font="fira.ttf", fill=("v", "#ffffff", "#ffffff", "#eeeeee"), ol=(.13, "#000000"), ex="#000000", fx="none", move="fly", edge="#ffffff"),
+    dict(name="Oltin klip", emo="🏆", font="fira.ttf", fill=("v", "#fff3b0", "#ffcb38", "#f09a00"), ol=(.13, "#241000"), ex="#241000", fx="none", move="fly", edge="#ffd75e"),
+    dict(name="O'zbekiston", emo="🇺🇿", font="fira.ttf", fill=("v",) + ("#12a5d8",) * 6 + ("#e8112d",) + ("#ffffff",) * 6 + ("#e8112d",) + ("#22b14c",) * 6, ol=(.13, "#06182e"), ex="#06182e", fx="none", move="fly", edge="#ffffff"),
 ]
 LATIN_ONLY = {"script.otf", "comic.ttf", "anton.ttf"}
+
+
+FONTS = ["fira.ttf", "mont.ttf", "bitter.ttf", "comic.ttf", "anton.ttf", "script.otf"]
+MOVES = {"f": "🚀 Uchib kelish", "w": "🌊 To'lqin", "j": "🏀 Sakrash", "n": "✨ Yaltirash"}
+
+
+def style_of(style):
+    """Raqam: tayyor uslub. Matn: namunadan olingan uslub kodi."""
+    if isinstance(style, dict):
+        return style
+    if not str(style).isdigit():
+        c = str(style)
+        col = ["#" + c[3 + i * 6:9 + i * 6] for i in range(5)]
+        move, width, edge = c[0], int(c[33]), c[34] == "1"
+        s = dict(name="Mening uslubim", emo="🎨", font=FONTS[int(c[1])], fill=("rainbow",) if c[2] == "r" else ("v", *col[:3]),
+                 ex=col[3], fx="none" if move == "f" else "spark", move={"f": "fly", "w": "wave", "j": "jump", "n": "none"}[move])
+        if width or move == "f":
+            s["ol"] = (max(6 if move == "f" else 3, width) / 60, col[3])
+        if edge or move == "f":
+            s["edge"] = col[4]
+        return s
+    return STYLES[int(style)]
 
 
 def rgb(h):
@@ -169,13 +195,20 @@ class Lettering:
     """Bitta yozuvning kadrlarini chizadi. Balandlik berilmasa, o'zi hisoblaydi."""
 
     def __init__(self, text, style, width, height=None, lines=None):
-        s = self.s = STYLES[style]
+        s = self.s = style_of(style)
+        self.fly = s.get("move") == "fly"
+        self.n = 84 if self.fly else N                     # kadrlar soni
+        if self.fly:
+            text = text.upper()
+            lines = [l.upper() for l in lines] if lines else None
         self.lines = lines or split_lines(text)
         self.fname = "fira.ttf" if s["font"] in LATIN_ONLY and any(ord(c) > 126 for c in text) else s["font"]
         self.script = self.fname == "script.otf"
         self.base = .028 if self.script else .012          # harfni sal qalinlashtirish
         self.olw = s.get("ol", (0, None))[0]
         fx = s["fx"]
+        if self.fname in ("script.otf", "comic.ttf") and self.olw > .1:
+            self.olw = .1
         self.pad = dict(l=.1, r=.15, t=.18, b=.17)          # shrift o'lchamiga nisbatan
         if fx in ("fire", "crown"):
             self.pad["t"] = .5 if fx == "crown" else .34
@@ -183,6 +216,8 @@ class Lettering:
             self.pad.update(l=.17, r=.2, t=.24, b=.2)
         if s.get("move") == "none":
             self.pad.update(t=.16, b=.16)
+        if self.fly:                                       # harflar uchib kelishi uchun joy
+            self.pad = dict(l=.25, r=.25, t=.36, b=.3) if height else dict(l=.27, r=.27, t=.72, b=.42)
         g, bb = self._layout(200)
         k = 200
         w, h = (bb[2] - bb[0]) / k, (bb[3] - bb[1]) / k
@@ -315,7 +350,67 @@ class Lettering:
         b = (x, y, x + m.width, y + m.height)
         dst.paste(ImageChops.lighter(dst.crop(b), m), (x, y))
 
+    def _fly(self, t):
+        """Harflar pastdan o'rtadan boshlab uchib chiqadi va joyiga tushadi."""
+        W, H, fs, s = self.W, self.H, self.fs, self.s
+        sec = t * self.n / FPS                             # 0-1.0 turadi, 1.0-1.15 yo'qoladi, keyin yig'iladi
+        if not hasattr(self, "big"):
+            k = max(1, round(fs * .04))
+            self.big = [ImageOps.expand(ImageChops.lighter(o, e), k + 1).filter(ImageFilter.MaxFilter(2 * k + 1)) for _, o, e, _, _, _ in self.parts]
+            self.grow = k + 1
+        mid = (self.box[0] + self.box[2]) / 2
+        far = sorted({round(abs(x + f.width / 2 - mid)) for f, _, _, x, _, _ in self.parts})
+        face, outer, edge = (Image.new("L", (W, H)) for _ in range(3))
+        for (f, o, e, x, y, _), big in zip(self.parts, self.big):
+            rank = far.index(round(abs(x + f.width / 2 - mid))) / max(1, len(far) - 1)
+            up = rot = 0.0
+            k = op = 1.0
+            if 1.0 <= sec < 1.16:
+                op = 1 - (sec - 1.0) / .16
+                k = 1 - .25 * (1 - op)
+            elif sec >= 1.16:
+                p = (sec - 1.18 - rank * min(.55, .09 * len(far))) / .8
+                if p <= 0:
+                    continue
+                if p < .34:
+                    q = 1 - (1 - p / .34) ** 2
+                    low, high = -fs * 1.05, self.pad["t"] * fs * .72
+                    up, op, k = low + (high - low) * q, min(1, p / .22), 1.2
+                    rot = 7
+                elif p < 1:
+                    q = (p - .34) / .66
+                    w = 1 - q * q * (3 - 2 * q)
+                    up, k, rot = self.pad["t"] * fs * .72 * w - fs * .07 * math.sin(math.pi * q) * q, 1 + .2 * w, 7 * w
+            for dst, m, g in ((edge, big, self.grow), (outer, ImageChops.lighter(o, e), 0), (face, f, 0)):
+                cx, cy = x + f.width / 2, y + f.height / 2 - up
+                if k != 1 or rot:
+                    m = m.resize((max(1, round(m.width * k)), max(1, round(m.height * k))), Image.BICUBIC)
+                    if rot:
+                        m = m.rotate(rot if x + f.width / 2 < mid else -rot, Image.BICUBIC, expand=True)
+                if op < 1:
+                    m = m.point(lambda v: int(v * op))
+                self._merge(dst, m, round(cx - m.width / 2), round(cy - m.height / 2))
+        ec = rgb(s["edge"])
+        im = Image.new("RGBA", (W, H), ec + (0,))
+        glow = edge.filter(ImageFilter.GaussianBlur(max(1.5, fs * .075)))
+        im.putalpha(ImageChops.lighter(edge, glow.point(lambda v: int(v * .8))))
+        for mask, c in ((outer, rgb(s["ol"][1])),):
+            layer = Image.new("RGBA", (W, H), c + (0,))
+            layer.putalpha(mask)
+            im.alpha_composite(layer)
+        b = max(1, round(fs * .03))
+        low = ImageChops.subtract(face, ImageChops.offset(face, 0, -b)).filter(ImageFilter.GaussianBlur(b * .5)).point(lambda v: v * 4 // 10)
+        x = int(W * 1.5 - (-.25 + 1.8 * min(1, max(0, (sec - .1) / .8))) * W)
+        base = self.fill.crop((0, 0, W, H)) if self.fill.size != (W, H) else self.fill
+        col = Image.composite(Image.new("RGB", (W, H), (70, 70, 80)), base, low)
+        if s["name"] != "Klip" and .1 < sec < .9:
+            col = Image.composite(self.white, col, self.band.crop((x, 0, x + W, H)))
+        im.alpha_composite(Image.merge("RGBA", (*col.split(), face)))
+        return im
+
     def frame(self, t):
+        if self.fly:
+            return self._fly(t)
         W, H, fs, s = self.W, self.H, self.fs, self.s
         face, outer, back = (Image.new("L", (W, H)) for _ in range(3))
         ups = []
@@ -333,6 +428,11 @@ class Lettering:
             self._merge(face, f, x, y - up)
         im = Image.new("RGBA", (W, H))
         self._fx(im, t, front=False)
+        if s.get("edge"):
+            ring = ImageChops.lighter(back, outer).filter(ImageFilter.MaxFilter(2 * max(1, round(fs * .035)) + 1))
+            layer = Image.new("RGBA", (W, H), rgb(s["edge"]) + (0,))
+            layer.putalpha(ring)
+            im.alpha_composite(layer)
         layer = Image.new("RGBA", (W, H), rgb(s["ex"]) + (0,))
         layer.putalpha(back)
         im.alpha_composite(layer)
@@ -487,7 +587,7 @@ class Picture:
 
 
 # ================================================================ videodan
-SHAPES = [("⭕ Doira", "🎬"), ("🏅 Oltin ramka", "⭐"), ("❤️ Yurak", "❤️"), ("🎞 To'liq kadr", "🎬")]
+SHAPES = [("⭕ Doira", "🎬"), ("🏅 Oltin ramka", "⭐"), ("❤️ Yurak", "❤️"), ("🎞 To'liq kadr", "🎬"), ("✂️ Faqat yozuvni qirqib olish", "✂️")]
 
 
 def shape_layers(shape, w, h):
@@ -515,6 +615,9 @@ def shape_layers(shape, w, h):
 
 def clip_video(raw, shape, kind, seconds):
     """Videoning 3 soniyasidan stiker yoki emoji yasaydi."""
+    if shape == 4:
+        cut = CutText(raw, kind, seconds)
+        return make_videos(cut, cut.tiles)
     emoji = kind == "e"
     S = 100 if emoji else 512
     speed = 1.0
@@ -552,6 +655,213 @@ def clip_video(raw, shape, kind, seconds):
             raise ValueError("Videoda kadr topilmadi")
         limit = 63_000 if emoji else 250_000
         return [encode(out, W, H, limit, rates=(150, 100, 60) if emoji else (600, 420, 260))]
+
+
+# ================================================================ namunadan o'rganish
+class Sample:
+    """Namuna (video, GIF, video-stiker yoki rasm)dan yozuvni fonidan ajratadi."""
+
+    def __init__(self, raw, fps=6, side=480, seconds=None):
+        self.dir = tempfile.TemporaryDirectory()
+        self.speed = 2.85 / (seconds + .4) if seconds and 3 <= seconds <= 5 else 1
+        self.still = None
+        try:
+            im = Image.open(io.BytesIO(raw))
+            if getattr(im, "n_frames", 1) > 1 and im.format != "WEBP":
+                raise OSError("harakatli")
+            im = ImageOps.exif_transpose(im).convert("RGBA")
+            im.thumbnail((side, side))
+            self.still, self.size, self.count = im, im.size, 1
+        except OSError:
+            src, self.path = os.path.join(self.dir.name, "in"), os.path.join(self.dir.name, "f.raw")
+            with open(src, "wb") as f:
+                f.write(raw)
+            dec = ["-c:v", "libvpx-vp9"] if raw[:4] == b"\x1aE\xdf\xa3" else []     # webm: shaffofligi saqlansin
+            vf = f"scale={side}:{side}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+            one = os.path.join(self.dir.name, "o.png")
+            try:
+                subprocess.run([ffmpeg_path(), "-y", "-v", "error", *dec, "-i", src, "-vf", vf, "-frames:v", "1", one], check=True, capture_output=True, timeout=300)
+            except subprocess.CalledProcessError:
+                dec = []                                                   # VP8 webm
+                subprocess.run([ffmpeg_path(), "-y", "-v", "error", "-i", src, "-vf", vf, "-frames:v", "1", one], check=True, capture_output=True, timeout=300)
+            self.size = Image.open(one).size
+            subprocess.run([ffmpeg_path(), "-y", "-v", "error", "-threads", "1", *dec, "-t", "6", "-i", src, "-an", "-vf",
+                            f"setpts={self.speed:.4f}*(PTS-STARTPTS),fps={fps},{vf},setsar=1", "-t", "2.9", "-f", "rawvideo", "-pix_fmt", "rgba", self.path],
+                           check=True, capture_output=True, timeout=600)
+            self.count = os.path.getsize(self.path) // (self.size[0] * self.size[1] * 4)
+        if not self.count:
+            raise ValueError("Namunada kadr yo'q")
+        first = self.raw(self.count - 1)
+        self.alpha = first.getchannel("A").getextrema()[0] < 60
+        self.bg = None
+        if not self.alpha:
+            self._background()
+
+    def raw(self, i):
+        if self.still:
+            return self.still
+        w, h = self.size
+        with open(self.path, "rb") as f:
+            f.seek(i * w * h * 4)
+            return Image.frombytes("RGBA", (w, h), f.read(w * h * 4))
+
+    def _background(self):
+        """Fon: burchaklar rangidan silliq o'tish. Rang-barang fonda to'xtaydi."""
+        im = self.raw(self.count - 1).convert("RGB")
+        w, h = self.size
+        q = max(4, min(w, h) // 14)
+        cor = [im.crop(b).resize((1, 1), Image.BOX).getpixel((0, 0)) for b in ((0, 0, q, q), (w - q, 0, w, q), (0, h - q, q, h), (w - q, h - q, w, h))]
+        small = Image.new("RGB", (2, 2))
+        small.putdata(cor)
+        self.bg = small.resize((w, h), Image.BILINEAR)
+        d = self._diff(im)
+        rim = [d.getpixel((x, y)) for x in range(0, w, 4) for y in (1, h - 2)] + [d.getpixel((x, y)) for y in range(0, h, 4) for x in (1, w - 2)]
+        if sum(v > 30 for v in rim) > len(rim) * .08:
+            raise ValueError("FON")
+
+    def _diff(self, im):
+        a, b, c = ImageChops.difference(im.convert("RGB"), self.bg).split()
+        return ImageChops.lighter(ImageChops.lighter(a, b), c)
+
+    def cut(self, i, lo=24, hi=56):
+        """i-kadr, foni shaffof."""
+        im = self.raw(i)
+        if self.alpha:
+            return im
+        im = im.copy()
+        im.putalpha(self._diff(im).point(lambda v: 0 if v < lo else 255 if v > hi else int((v - lo) * 255 / (hi - lo))))
+        return im
+
+
+class CutText:
+    """Namunadagi yozuvning o'zi, fonsiz, harakati bilan."""
+
+    def __init__(self, raw, kind, seconds):
+        self.s = Sample(raw, FPS, 512, seconds)
+        self.n = max(1, self.s.count)
+        box = None
+        for i in range(0, self.n, 3):
+            b = self.s.cut(i).getchannel("A").point(lambda v: 255 if v > 90 else 0).filter(ImageFilter.MinFilter(3)).getbbox()
+            if b:
+                box = b if box is None else (min(b[0], box[0]), min(b[1], box[1]), max(b[2], box[2]), max(b[3], box[3]))
+        if not box:
+            raise ValueError("FON")
+        w, h = self.s.size
+        self.box = (max(0, box[0] - 8), max(0, box[1] - 8), min(w, box[2] + 8), min(h, box[3] + 8))
+        bw, bh = self.box[2] - self.box[0], self.box[3] - self.box[1]
+        self.tiles = max(1, min(6, round(bw / bh))) if kind == "e" else 0
+        if self.tiles:
+            self.W, self.H = 200 * self.tiles, 200
+        else:
+            k = 512 / max(bw, bh)
+            self.W, self.H = max(2, round(bw * k / 2) * 2), max(2, round(bh * k / 2) * 2)
+        if self.n == 1:
+            self.n = N
+
+    def frame(self, t):
+        im = ImageOps.contain(self.s.cut(min(self.s.count - 1, int(t * self.n + .5))).crop(self.box), (self.W, self.H), Image.LANCZOS)
+        out = Image.new("RGBA", (self.W, self.H))
+        out.paste(im, ((self.W - im.width) // 2, (self.H - im.height) // 2))
+        return out
+
+
+def _main_color(px):
+    """Eng ko'p uchraydigan rang va ulushi."""
+    bins = {}
+    for p in px:
+        bins.setdefault((p[0] >> 5, p[1] >> 5, p[2] >> 5), []).append(p)
+    best = max(bins.values(), key=len)
+    c = tuple(sum(p[i] for p in best) // len(best) for i in range(3))
+    near = [p for p in px if _far(p, c) < 60]
+    return tuple(sum(p[i] for p in near) // len(near) for i in range(3)) if near else c, len(near) / len(px)
+
+
+def _far(a, b):
+    return max(abs(a[i] - b[i]) for i in range(3))
+
+
+def learn(raw):
+    """Namunaning ranglari, chegarasi va harakatidan uslub kodini tuzadi."""
+    s = Sample(raw)
+    cover, boxes = [], []
+    for i in range(s.count):
+        m = s.cut(i, 36, 44).getchannel("A").point(lambda v: 255 if v > 140 else 0)
+        cover.append(m.histogram()[255])
+        boxes.append(m.getbbox())
+    top = max(cover)
+    if top < 60:
+        raise ValueError("FON")
+    pick = max((i for i in range(s.count) if cover[i] > top * .6), key=lambda i: i)
+    if s.count > 3 and min(cover) < top * .4:
+        move = "f"
+    else:
+        ys = [b[1] for b in boxes if b]
+        move = "w" if s.count > 1 and max(ys) - min(ys) > 2 else "n" if s.count > 1 else "w"
+    im = s.cut(pick, 36, 44)
+    mask = im.getchannel("A").point(lambda v: 255 if v > 140 else 0)
+    im, mask = im.crop(boxes[pick]), mask.crop(boxes[pick])
+    k = min(4, (90000 / max(1, im.width * im.height)) ** .5)
+    size = (max(8, int(im.width * k)), max(8, int(im.height * k)))
+    im = im.convert("RGB").resize(size, Image.BICUBIC)
+    cur = ImageOps.expand(mask.resize(size, Image.BICUBIC).point(lambda v: 255 if v > 127 else 0), 2)
+    im = ImageOps.expand(im, 2)
+    px = list(im.getdata())
+    depth = [0] * len(px)
+    level = 0
+    while level < 60 and cur.getbbox():                  # chetdan ichkariga qatlamlar
+        level += 1
+        for i, v in enumerate(cur.getdata()):
+            if v:
+                depth[i] = level
+        cur = cur.filter(ImageFilter.MinFilter(3))
+    segs = []
+    for d in range(1, max(2, int(level * .75)) + 1):
+        ring = [p for p, q in zip(px, depth) if q == d]
+        if len(ring) < 12:
+            break
+        c, share = _main_color(ring)
+        if share < .42:
+            continue
+        if segs and _far(segs[-1][0], c) < 75:
+            segs[-1][2] = d
+        else:
+            segs.append([c, d, d])
+    segs = [g for i, g in enumerate(segs) if g[2] > g[1] or i == 0] or [[_main_color([p for p, q in zip(px, depth) if q])[0], 1, level]]
+    inner = [(i, p) for i, (p, q) in enumerate(zip(px, depth)) if q > max(1, level * .12)]
+    edge = outline = None
+    if len(segs) >= 3:
+        edge, outline = segs[0][0], segs[1][0]
+        width = segs[1][2] - segs[1][1] + 1
+    else:
+        outline = segs[0][0]
+        width = segs[0][2]
+        if len(segs) == 2 and segs[0][2] <= max(2, level * .16):      # ingichka chet, keyin asosiy chegara
+            rest = [p for _, p in inner if _far(p, segs[1][0]) > 75]
+            if len(rest) > len(inner) * .18:
+                edge, outline, width = segs[0][0], segs[1][0], segs[1][2] - segs[1][1] + 1
+    fill = [(i, p) for i, p in inner if _far(p, outline) > 75]
+    if len(fill) < len(inner) * .12:                     # chegarasiz, bir rangli yozuv
+        fill, edge, width = inner, None, 0
+        outline = tuple(v * 3 // 10 for v in _main_color([p for _, p in inner])[0])
+    if edge is not None and _far(edge, outline) < 60:
+        edge = None
+    ys = sorted(i // im.width for i, _ in fill)
+    a, b = ys[len(ys) // 3], ys[len(ys) * 2 // 3]
+    cols = []
+    for lo, hi in ((0, a), (a, b), (b, im.height)):
+        part = [p for i, p in fill if lo <= i // im.width <= hi] or [p for _, p in fill]
+        base = _main_color(part)[0]
+        part = [p for p in part if _far(p, base) < 45] or part
+        cols.append(tuple(sorted(p[j] for p in part)[len(part) // 2] for j in range(3)))
+    hues = [0] * 12
+    for _, p in fill:
+        h, q, v = colorsys.rgb_to_hsv(*(x / 255 for x in p))
+        if q > .4 and v > .4:
+            hues[int(h * 11.999)] += 1
+    kind = "r" if sum(h > len(fill) * .07 for h in hues) >= 5 else "v"
+    hx = lambda c: "%02x%02x%02x" % tuple(c)
+    w = max(2, min(8, round(width / max(6, level) * 9))) if width else 0
+    return f"{move}0{kind}" + "".join(map(hx, cols)) + hx(outline) + hx(edge or (255, 255, 255)) + str(w) + ("1" if edge else "0")
 
 
 # ================================================================ video
@@ -593,8 +903,9 @@ def make_videos(scene, tiles):
         n = max(1, tiles)
         paths = [os.path.join(d, f"{i}.raw") for i in range(n)]
         files = [open(p, "wb") for p in paths]
-        for i in range(N):
-            im = scene.frame(i / N)
+        total = getattr(scene, "n", N)
+        for i in range(total):
+            im = scene.frame(i / total)
             if not tiles:
                 files[0].write(im.tobytes())
                 continue
@@ -614,20 +925,22 @@ def lettering_videos(text, style, kind):
     return make_videos(Lettering(text, style, 512), 0)
 
 
-def catalog(text):
-    """Foydalanuvchi yozuvi 12 xil uslubda, raqamlangan."""
+def catalog(text, styles=None, names=None):
+    """Foydalanuvchi yozuvi hamma uslubda, raqamlangan."""
+    styles = styles or list(range(len(STYLES)))
     cw, ch, cols = 420, 230, 3
-    rows = -(-len(STYLES) // cols)
+    rows = -(-len(styles) // cols)
     im = Image.new("RGB", (cols * cw, rows * ch), (24, 34, 58))
     d = ImageDraw.Draw(im)
-    for i, s in enumerate(STYLES):
+    for i, st in enumerate(styles):
+        s = style_of(st)
         x, y = i % cols * cw, i // cols * ch
         d.rounded_rectangle((x + 8, y + 8, x + cw - 8, y + ch - 8), 22, fill=(38, 52, 84))
-        p = Lettering(text, i, cw - 40, 160).frame(.3)
+        p = Lettering(text, st, cw - 40, 160).frame(0 if s.get("move") == "fly" else .3)
         im.paste(p, (x + 20, y + 56), p)
         d.rounded_rectangle((x + 18, y + 18, x + 66, y + 54), 12, fill=(255, 205, 60))
         d.text((x + 42, y + 36), str(i + 1), font=font("mont.ttf", 24), fill=(40, 25, 0), anchor="mm")
-        d.text((x + 76, y + 36), s["name"], font=font("mont.ttf", 20), fill=(215, 226, 248), anchor="lm")
+        d.text((x + 76, y + 36), names[i] if names else s["name"], font=font("mont.ttf", 20), fill=(215, 226, 248), anchor="lm")
     b = io.BytesIO()
     im.save(b, "JPEG", quality=90)
     return b.getvalue()
@@ -638,7 +951,12 @@ KW = dict(read_timeout=120, write_timeout=120, connect_timeout=30, pool_timeout=
 HELLO = ("Salom! 👋 Men yozuvingizdan harakatlanadigan 💎 Premium emoji va 🎟 stiker yasayman.\n\n"
          "✍️ Ismingiz yoki istalgan so'zni yozing. Masalan: Yanvar\n"
          "🖼 Yoki rasm yuboring, uni harakatga keltiraman.\n"
-         "🎬 Yoki 3–5 soniyalik video yuboring, undan stiker yasayman.")
+         "🎬 Yoki 3–5 soniyalik video yuboring, undan stiker yasayman.\n"
+         "🎨 Yoqqan yozuvli video, stiker yoki Premium emojini namuna qilib yuboring, uslubini o'rganib olaman.")
+
+
+NO_BG = ("Yozuvni fonidan ajrata olmadim 😕\nNamunada yozuvning o'zi yirik, orqa foni esa bir xil rangda bo'lsin. "
+         "Videoni yozuv atrofidan qirqib yuborsangiz yaxshi bo'ladi.")
 
 
 def main():
@@ -649,23 +967,125 @@ def main():
 
     lock = asyncio.Lock()
 
-    def style_kb():
+    def style_kb(mine):
         b = [B(f"{i + 1} {s['emo']}", callback_data=f"s:{i}") for i, s in enumerate(STYLES)]
-        return KB([b[i:i + 4] for i in range(0, len(b), 4)] + [[B("🎁 Hammasi, 12 xil uslubda", callback_data="s:all")]])
+        b += [B(f"{len(STYLES) + i + 1} 🎨", callback_data=f"z:{c}") for i, c in enumerate(mine)]
+        return KB([b[i:i + 5] for i in range(0, len(b), 5)] + [[B(f"🎁 Hammasi, {len(STYLES)} xil uslubda", callback_data="s:all")]])
 
     def kind_kb(back):
         return KB([[B("💎 Premium emoji", callback_data="k:e"), B("🎟 Stiker", callback_data="k:s")], [B("⬅️ Orqaga", callback_data=back)]])
 
     async def start(update, context):
-        context.user_data.clear()
+        for k in ("text", "photo", "clip", "style", "next"):
+            context.user_data.pop(k, None)
         await context.bot.send_message(update.effective_chat.id, HELLO)
 
+    # O'rganilgan uslublar qadab qo'yilgan xabarda turadi: Render qayta yonsa ham yo'qolmaydi
+    async def my_styles(context, chat_id):
+        ud = context.user_data
+        if ud.get("mine") is None:
+            ud["mine"], ud["mine_msg"] = [], None
+            try:
+                m = (await context.bot.get_chat(chat_id)).pinned_message
+                if m and m.text and m.text.startswith("🎨 Mening uslublarim"):
+                    ud["mine"] = re.findall(r"\b[fwjn][0-5][vr][0-9a-f]{30}[0-9][01]\b", m.text)
+                    ud["mine_msg"] = m.message_id
+            except Exception:
+                log.exception("Uslublar o'qilmadi")
+        return ud["mine"]
+
+    async def save_style(context, chat_id, code):
+        mine = await my_styles(context, chat_id)
+        if code not in mine:
+            mine.append(code)
+            del mine[:-6]
+        text = "🎨 Mening uslublarim (bu xabarni o'chirmang)\n" + "\n".join(mine)
+        try:
+            if context.user_data.get("mine_msg"):
+                await context.bot.edit_message_text(text, chat_id=chat_id, message_id=context.user_data["mine_msg"])
+                return
+        except BadRequest as e:
+            if "not modified" in str(e).lower():
+                return
+        try:
+            m = await context.bot.send_message(chat_id, text)
+            context.user_data["mine_msg"] = m.message_id
+            await context.bot.pin_chat_message(chat_id, m.message_id, disable_notification=True)
+        except Exception:
+            log.exception("Uslub qadab qo'yilmadi")
+
+    async def preview(context, chat_id, code):
+        word = context.user_data.get("text") or "Namuna"
+        codes = [code[0] + str(i) + code[2:] for i in range(len(FONTS))]
+        pic = await asyncio.to_thread(catalog, word, codes, [f"{i + 1}-shrift" for i in range(len(FONTS))])
+        b = [B(f"{i + 1}-shrift", callback_data="a:" + c) for i, c in enumerate(codes)]
+        mv = [B(("✅ " if k == code[0] else "") + v, callback_data="p:" + k + code[1:]) for k, v in MOVES.items()]
+        await context.bot.send_photo(chat_id, pic, caption=f"Uslubini oldim! 🎨\nHarakati: {MOVES[code[0]]}\n\nNamunaga eng o'xshash shriftni tanlang 👇 Harakatini ham almashtirsa bo'ladi.",
+                                     reply_markup=KB([b[:3], b[3:], mv[:2], mv[2:]]), **KW)
+
+    async def study(context, chat_id, file_id):
+        await context.bot.send_message(chat_id, "Namunani o'rganyapman... 🔎")
+        try:
+            raw = bytes(await (await context.bot.get_file(file_id, **KW)).download_as_bytearray(**KW))
+            async with lock:
+                code = await asyncio.to_thread(learn, raw)
+            await preview(context, chat_id, code)
+        except ValueError:
+            await context.bot.send_message(chat_id, NO_BG)
+        except Exception:
+            log.exception("Namunani o'rganishda xato")
+            await context.bot.send_message(chat_id, "Bu namunani o'qiy olmadim 😕 Boshqasini yuborib ko'ring.")
+
+    async def on_learn(update, context):
+        q, ud = update.callback_query, context.user_data
+        await q.answer()
+        f = ud.get("clip") or ud.get("photo")
+        if f:
+            await study(context, q.message.chat_id, f)
+        else:
+            await context.bot.send_message(q.message.chat_id, HELLO)
+
+    async def on_move(update, context):
+        await update.callback_query.answer()
+        await preview(context, update.callback_query.message.chat_id, update.callback_query.data[2:])
+
+    async def on_accept(update, context):
+        q, ud = update.callback_query, context.user_data
+        await q.answer("Saqlandi ✅")
+        chat_id, code = q.message.chat_id, q.data[2:]
+        await save_style(context, chat_id, code)
+        ud.update(photo=None, clip=None)
+        if ud.get("text"):
+            ud["style"] = code
+            await context.bot.send_message(chat_id, f"Uslub saqlandi! ✅ «{ud['text']}» dan nima yasaymiz?", reply_markup=kind_kb("again"))
+        else:
+            ud["next"] = code
+            await context.bot.send_message(chat_id, "Uslub saqlandi! ✅ Endi so'zni yozing, shu uslubda yasab beraman ✍️")
+
+    async def on_sticker(update, context):
+        st = update.message.sticker
+        await take_sticker(context, update.effective_chat.id, st)
+
+    async def take_sticker(context, chat_id, st):
+        f = st.thumbnail if st.is_animated else st          # .TGS ni ocholmaymiz, rasmchasini olamiz
+        if not f:
+            await context.bot.send_message(chat_id, "Bu stikerni o'qiy olmadim 😕 Uning ekran videosini yuboring.")
+            return
+        await study(context, chat_id, f.file_id)
+
     async def show_styles(context, chat_id, text):
-        pic = await asyncio.to_thread(catalog, text)
-        await context.bot.send_photo(chat_id, pic, caption=f"«{text}» uchun uslub tanlang 👇", reply_markup=style_kb(), **KW)
+        mine = await my_styles(context, chat_id)
+        pic = await asyncio.to_thread(catalog, text, list(range(len(STYLES))) + mine)
+        await context.bot.send_photo(chat_id, pic, caption=f"«{text}» uchun uslub tanlang 👇", reply_markup=style_kb(mine), **KW)
 
     async def on_text(update, context):
         chat_id, text = update.effective_chat.id, clean(update.message.text or "")
+        own = [e.custom_emoji_id for e in (update.message.entities or []) if e.custom_emoji_id]
+        if own:                                              # Premium emoji namuna sifatida
+            got = await context.bot.get_custom_emoji_stickers(own[:1])
+            if got:
+                await take_sticker(context, chat_id, got[0])
+                return
         bad = bad_chars(text)
         if bad or not text.strip(" .,-'\""):
             await context.bot.send_message(chat_id, "Faqat harf, raqam va oddiy belgilar bo'lsin (emojisiz) ✍️")
@@ -673,7 +1093,11 @@ def main():
         if len(text) > MAX_LEN:
             await context.bot.send_message(chat_id, f"Biroz uzun ekan. {MAX_LEN} belgigacha yozing ✍️")
             return
-        context.user_data.update(text=text, photo=None, clip=None, style=None)
+        code = context.user_data.pop("next", None)
+        context.user_data.update(text=text, photo=None, clip=None, style=code)
+        if code:
+            await context.bot.send_message(chat_id, f"«{text}» dan nima yasaymiz?", reply_markup=kind_kb("again"))
+            return
         await context.bot.send_chat_action(chat_id, "upload_photo")
         try:
             await show_styles(context, chat_id, text)
@@ -689,7 +1113,7 @@ def main():
             await context.bot.send_message(chat_id, "Rasm juda katta. 10 MB dan kichigini yuboring.")
             return
         context.user_data.update(photo=f.file_id, text=None, clip=None, style=None)
-        kb = KB([[B(MOTIONS[i][0], callback_data=f"m:{i}") for i in p] for p in ((0, 1), (2, 3))])
+        kb = KB([[B(MOTIONS[i][0], callback_data=f"m:{i}") for i in p] for p in ((0, 1), (2, 3))] + [[B("🎨 Yozuv uslubini o'rganish", callback_data="learn")]])
         await context.bot.send_message(chat_id, "Zo'r rasm! Qanday harakatlansin? 👇", reply_markup=kb)
 
     async def on_video(update, context):
@@ -702,21 +1126,23 @@ def main():
         sec = getattr(f, "duration", None)
         sec = sec.total_seconds() if hasattr(sec, "total_seconds") else sec
         context.user_data.update(clip=f.file_id, clip_sec=sec, photo=None, text=None, style=None)
-        kb = KB([[B(SHAPES[i][0], callback_data=f"v:{i}") for i in p] for p in ((0, 1), (2, 3))])
+        kb = KB([[B(SHAPES[i][0], callback_data=f"v:{i}") for i in p] for p in ((0, 1), (2, 3), (4,))] + [[B("🎨 Yozuv uslubini o'rganish", callback_data="learn")]])
         note = "\nVideo uzunroq ekan, boshidagi 3 soniyasini olaman." if sec and sec > 5 else ""
-        await context.bot.send_message(chat_id, "Zo'r video! Qanday shaklda bo'lsin? 👇" + note, reply_markup=kb)
+        await context.bot.send_message(chat_id, "Zo'r video! Nima qilamiz? 👇" + note, reply_markup=kb)
 
     async def on_pick(update, context):
         q, ud = update.callback_query, context.user_data
         await q.answer()
         chat_id = q.message.chat_id
         what, val = q.data.split(":")
-        if not ud.get({"s": "text", "m": "photo", "v": "clip"}[what]):
+        if not ud.get({"s": "text", "z": "text", "m": "photo", "v": "clip"}[what]):
             await context.bot.send_message(chat_id, HELLO)
             return
         ud["style"] = val
-        if what == "s":
-            name = "12 xil uslub" if val == "all" else f"{STYLES[int(val)]['emo']} {STYLES[int(val)]['name']}"
+        if what == "z":
+            name = "🎨 Mening uslubim"
+        elif what == "s":
+            name = f"{len(STYLES)} xil uslub" if val == "all" else f"{STYLES[int(val)]['emo']} {STYLES[int(val)]['name']}"
         else:
             name = (MOTIONS if what == "m" else SHAPES)[int(val)][0]
         await context.bot.send_message(chat_id, f"Tanlandi: {name}\n\nNima yasaymiz?\n💎 Premium emoji: ishlatish uchun Telegram Premium kerak\n🎟 Stiker: hammada ishlaydi",
@@ -726,7 +1152,7 @@ def main():
         q, ud = update.callback_query, context.user_data
         await q.answer()
         if ud.get("text"):
-            await context.bot.send_message(q.message.chat_id, f"«{ud['text']}» uchun uslub tanlang 👇", reply_markup=style_kb())
+            await context.bot.send_message(q.message.chat_id, f"«{ud['text']}» uchun uslub tanlang 👇", reply_markup=style_kb(await my_styles(context, q.message.chat_id)))
         else:
             await context.bot.send_message(q.message.chat_id, HELLO)
 
@@ -781,7 +1207,7 @@ def main():
         try:
             msg = await bot.send_message(chat_id, "Navbatga qo'yildi... ⏳" if lock.locked() else "Yasayapman... ⏳ 5–10 daqiqa kuting." if style == "all" else "Yasayapman... ⏳ 2–4 daqiqa kuting." if clip else "Yasayapman... ⏳ 1–2 daqiqa kuting.")
             async with lock:
-                jobs = range(len(STYLES)) if style == "all" else [int(style)]
+                jobs = list(range(len(STYLES))) if style == "all" else [int(style) if str(style).isdigit() else style]
                 raw = None
                 if photo or clip:
                     raw = bytes(await (await bot.get_file(photo or clip, **KW)).download_as_bytearray(**KW))
@@ -798,7 +1224,7 @@ def main():
                         scene = await asyncio.to_thread(Picture, raw, j, 200 if kind == "e" else 512)
                         vids, emo = await asyncio.to_thread(make_videos, scene, 1 if kind == "e" else 0), MOTIONS[j][1]
                     else:
-                        vids, emo = await asyncio.to_thread(lettering_videos, text, j, kind), STYLES[j]["emo"]
+                        vids, emo = await asyncio.to_thread(lettering_videos, text, j, kind), style_of(j)["emo"]
                     items = [InputSticker(sticker=v, emoji_list=[emo], format=StickerFormat.VIDEO) for v in vids]
                     pack = await put(bot, uid, "emoji" if kind == "e" else "stiker", "Emojilarim" if kind == "e" else "Stikerlarim", items, kind == "e")
             rows = [[B("🎨 Boshqa uslub", callback_data="again")]] if text else []
@@ -816,6 +1242,9 @@ def main():
                     await bot.send_sticker(chat_id, st.file_id, **KW)
                 rows.insert(0, [B("🎟 Stikerlarimni ochish", url=f"https://t.me/addstickers/{pack}")])
                 await bot.send_message(chat_id, "Stiker tayyor! ✅", reply_markup=KB(rows))
+        except ValueError as e:
+            log.warning("Yasab bo'lmadi: %s", e)
+            await bot.send_message(chat_id, NO_BG if clip else "Bu fayldan yasab bo'lmadi 😕 Boshqasini yuboring.")
         except Exception:
             log.exception("Yasashda xato")
             await bot.send_message(chat_id, "Xatolik bo'ldi 😕 Birozdan keyin qayta urinib ko'ring.")
@@ -860,11 +1289,15 @@ def main():
     app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(setup).build()
     app.add_handler(CommandHandler(["start", "help", "new", "yozuv"], start))
     app.add_handler(CommandHandler("rtz", on_rtz, block=False))
-    app.add_handler(CallbackQueryHandler(on_pick, pattern=r"^(s:(\d+|all)|m:\d|v:\d)$"))
+    app.add_handler(CallbackQueryHandler(on_pick, pattern=r"^(s:(\d+|all)|m:\d|v:\d|z:\w{35})$"))
+    app.add_handler(CallbackQueryHandler(on_learn, pattern=r"^learn$", block=False))
+    app.add_handler(CallbackQueryHandler(on_move, pattern=r"^p:", block=False))
+    app.add_handler(CallbackQueryHandler(on_accept, pattern=r"^a:"))
     app.add_handler(CallbackQueryHandler(on_make, pattern=r"^k:[es]$", block=False))
     app.add_handler(CallbackQueryHandler(on_again, pattern=r"^again$"))
     app.add_handler(CallbackQueryHandler(on_new, pattern=r"^new$"))
     app.add_handler(MessageHandler(filters.VIDEO | filters.VIDEO_NOTE | filters.ANIMATION | filters.Document.VIDEO, on_video))
+    app.add_handler(MessageHandler(filters.Sticker.ALL, on_sticker, block=False))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text, block=False))
     log.info("Bot ishga tushdi")
