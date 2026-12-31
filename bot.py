@@ -67,6 +67,14 @@ STYLES = [
     dict(name="Klip", emo="🎬", font="fira.ttf", fill=("v", "#ffffff", "#ffffff", "#eeeeee"), ol=(.13, "#000000"), ex="#000000", fx="none", move="fly", edge="#ffffff"),
     dict(name="Oltin klip", emo="🏆", font="fira.ttf", fill=("v", "#fff3b0", "#ffcb38", "#f09a00"), ol=(.13, "#241000"), ex="#241000", fx="none", move="fly", edge="#ffd75e"),
     dict(name="O'zbekiston", emo="🇺🇿", font="fira.ttf", fill=("v",) + ("#12a5d8",) * 6 + ("#e8112d",) + ("#ffffff",) * 6 + ("#e8112d",) + ("#22b14c",) * 6, ol=(.13, "#06182e"), ex="#06182e", fx="none", move="fly", edge="#ffffff"),
+    # vec: vektor (.TGS), har qanday kattalikda tiniq: yuz, yorug' qirra, soya qirra, yon devor, chegara, chet
+    dict(name="3D tilla", emo="🥇", font="mont.ttf", fill=("v", "#fff6c8", "#ffd24d", "#dc8f1c", "#ffdc74"), ol=(.08, "#07123e"), ex="#6a3803", fx="spark",
+         vec=(("#fff6c8", "#ffd24d", "#dc8f1c", "#ffdc74"), "#fff4c4", "#a8620c", ("#b46c14", "#4a2500"), "#07123e", "#ffe9a8")),
+    dict(name="3D kumush", emo="🥈", font="mont.ttf", fill=("v", "#ffffff", "#dbe6f4", "#8ea2c0", "#eef5ff"), ol=(.08, "#0b1a3a"), ex="#3b4a66", fx="spark",
+         vec=(("#ffffff", "#dbe6f4", "#8ea2c0", "#eef5ff"), "#ffffff", "#66799a", ("#7d8fae", "#2a3650"), "#0b1a3a", "#e6f0ff")),
+    dict(name="3D yoqut", emo="❤️", font="mont.ttf", fill=("v", "#ffc2cc", "#ff4d6a", "#c30f35", "#ff7288"), ol=(.08, "#2b0412"), ex="#5e0418", fx="spark",
+         vec=(("#ffc2cc", "#ff4d6a", "#c30f35", "#ff7288"), "#ffe3e8", "#8c0a28", ("#a30f30", "#3f0212"), "#2b0412", "#ffd9a0")),
+    dict(name="Bantik", emo="🎀", font="anton.ttf", fill=("glitter", "#ff62ad", "#d8145f", "#a50b49"), ol=(.07, "#f5bd45"), ex="#8a4b08", fx="bow", edge="#fff2bd"),
 ]
 def guess_decor(emoji, code):
     """Stikerning emojisi va rangiga qarab bezak tanlaydi."""
@@ -82,7 +90,15 @@ LATIN_ONLY = {"script.otf", "comic.ttf", "anton.ttf"}
 
 FONTS = ["fira.ttf", "mont.ttf", "bitter.ttf", "comic.ttf", "anton.ttf", "script.otf", "pacifico.ttf", "lobster.ttf"]
 JOINED = {"pacifico.ttf", "lobster.ttf"}                    # harflari ulangan shriftlar
-DECOR = [("spark", "✨"), ("frost", "❄️"), ("heart", "💖"), ("flower", "🌸"), ("fire", "🔥"), ("crown", "👑"), ("confetti", "🎉"), ("none", "🚫")]
+DECOR = [("spark", "✨"), ("frost", "❄️"), ("heart", "💖"), ("flower", "🌸"), ("fire", "🔥"), ("crown", "👑"), ("confetti", "🎉"), ("none", "🚫"), ("bow", "🎀")]
+# uslub yaratish: (tugma, turi, uch rang)
+FILLS = [("🥇 Oltin", "v", "fff3b0", "ffcb38", "e08a00"), ("🥈 Kumush", "v", "ffffff", "cfdbea", "8ea2c0"), ("❤️ Qizil", "v", "ff9aa8", "f0213f", "b00828"),
+         ("🩷 Pushti", "v", "ffd6ee", "ff6fbf", "e0268c"), ("🩵 Havorang", "v", "dcfaff", "6fdcff", "1f9fe8"), ("💙 Ko'k", "v", "a8ccff", "2f74f5", "0f3fb8"),
+         ("💚 Yashil", "v", "d8ffa8", "4fd24a", "138a3c"), ("💜 Binafsha", "v", "e4c8ff", "9a50f5", "5f18c0"), ("🧡 To'q sariq", "v", "ffd9a0", "ff8a1f", "e04a00"),
+         ("🤍 Oq", "v", "ffffff", "ffffff", "e6ebf4"), ("🖤 Qora", "v", "5a6070", "23262f", "0a0b10"), ("🌈 Kamalak", "r", "ff4d5e", "ffd60a", "2fb5ff"),
+         ("✨ Pushti yaltiroq", "g", "ff62ad", "d8145f", "a50b49"), ("✨ Oltin yaltiroq", "g", "ffe07a", "e6a41c", "b87408"), ("✨ Ko'k yaltiroq", "g", "6fb4ff", "1c5fe0", "0c3a9c")]
+LINES = [("⚪ Oq", "ffffff", 4), ("⚫ Qora", "0a0c14", 4), ("🟡 Oltin", "f0b23a", 4), ("🔵 To'q ko'k", "0b1f5c", 4), ("🔴 Qizil", "8a0a22", 4), ("🟣 Binafsha", "3a0f7a", 4),
+         ("🟢 Yashil", "0b5128", 4), ("🚫 Chegarasiz", "1b2030", 0)]
 B36 = "0123456789abcdefghijklmnopqrstuvwxyz"
 KEYS = 8                                                    # harakat nuqtalari
 MOVES = {"m": "🎯 Namunaniki", "f": "🚀 Uchib kelish", "w": "🌊 To'lqin", "j": "🏀 Sakrash", "n": "✨ Yaltirash"}
@@ -112,8 +128,8 @@ def style_of(style):
         c = str(style)
         col = ["#" + c[3 + i * 6:9 + i * 6] for i in range(5)]
         move, width, edge = c[0], int(c[33]), c[34] == "1"
-        s = dict(name="Mening uslubim", emo="🎨", font=FONTS[int(c[1])], fill=("rainbow",) if c[2] == "r" else ("v", *col[:3]),
-                 ex=col[3], fx=DECOR[int(c[35:36] or (7 if move == "f" else 0)) % 8][0], move={"f": "fly", "w": "wave", "j": "jump", "n": "none", "m": "path"}[move], path=path_of(c[36:]))
+        s = dict(name="Mening uslubim", emo="🎨", font=FONTS[int(c[1])], fill=("rainbow",) if c[2] == "r" else ("glitter" if c[2] == "g" else "v", *col[:3]),
+                 ex=col[3] if sum(rgb(col[3])) < 380 else "#%02x%02x%02x" % tuple(v * 45 // 100 for v in rgb(col[3])), fx=DECOR[int(c[35:36] or (7 if move == "f" else 0)) % len(DECOR)][0], move={"f": "fly", "w": "wave", "j": "jump", "n": "none", "m": "path"}[move], path=path_of(c[36:]))
         if width or move == "f":
             s["ol"] = (max(6 if move == "f" else 3, width) / 60, col[3])
         if edge or move == "f":
@@ -215,6 +231,22 @@ def sprite(kind, size, color="#ffffff"):
         d.ellipse((c - r * .28, c - r * .28, c + r * .28, c + r * .28), fill=(255, 214, 60, 255))
     elif kind == "rect":
         d.rectangle((q * .3, q * .12, q * .7, q * .88), fill=col)
+    elif kind == "bow":
+        P = lambda pts: [(c + x * r, c + y * r) for x, y in pts]
+        for k, (a, b, g) in enumerate(((96, 48, 0), (246, 184, 62), (255, 232, 160))):
+            z = (1, .84, .4)[k]
+            f = (a, b, g, 255)
+            for sg in (-1, 1):
+                if k < 2:                                    # dumlari
+                    d.polygon(P([(sg * .02, .0), (sg * .3 * z, .12), (sg * .62 * z, .88 * z), (sg * .36, .72 * z), (sg * .14 / z, .92 * z)]), fill=f)
+                loop = [(sg * (.5 + .46 * z * math.cos(q)), -.3 + .4 * z * math.sin(q) * (1 + .35 * math.cos(q))) for q in [i * math.tau / 40 for i in range(40)]]
+                d.polygon(P(loop), fill=f)
+            if k < 2:
+                d.ellipse((c - r * .2 * z, c - r * .4 * z - r * .08, c + r * .2 * z, c + r * .24 * z - r * .08), fill=f)
+        for sg in (-1, 1):                                   # halqa ichi va buklamlar
+            d.polygon(P([(sg * .22, -.24), (sg * .74, -.46), (sg * .8, -.3), (sg * .74, -.14)]), fill=(178, 104, 18, 255))
+            d.line(P([(sg * .16, -.2), (sg * .5, -.26)]), fill=(120, 64, 4, 255), width=max(1, q // 50) if isinstance(q, int) else 2)
+        d.ellipse((c - r * .1, c - r * .3, c + r * .06, c - r * .12), fill=(255, 246, 205, 255))
     elif kind == "crown":
         pts = [(-.95, -.35), (-.5, .08), (0, -.75), (.5, .08), (.95, -.35), (.75, .7), (-.75, .7)]
         pol(pts, (110, 58, 0, 255))
@@ -261,8 +293,8 @@ class Lettering:
         if (self.script or self.fname == "comic.ttf") and self.olw > .1:
             self.olw = .1
         self.pad = dict(l=.1, r=.15, t=.18, b=.17)          # shrift o'lchamiga nisbatan
-        if fx in ("fire", "crown"):
-            self.pad["t"] = .5 if fx == "crown" else .34
+        if fx in ("fire", "crown", "bow"):
+            self.pad["t"] = .34 if fx == "fire" else .5
         if fx in ("snow", "frost", "heart", "flower", "confetti"):
             self.pad.update(l=.17, r=.2, t=.24, b=.2)
         if s.get("move") == "none":
@@ -371,6 +403,19 @@ class Lettering:
             for x in range(-H, W + 2 * p + 2 * H, p):
                 d.polygon([(x, 0), (x + p // 2, 0), (x + p // 2 - H // 2, H), (x - H // 2, H)], fill=rgb(self.s["fill"][2]))
             self.fill = im
+        elif kind == "glitter":
+            base = self._vgrad(self.s["fill"][1:], y0, y1)
+            dark = base.point(lambda v: v * 52 // 100)
+            lite = Image.blend(base, Image.new("RGB", (W, H), (255, 255, 255)), .72)
+            g = max(1.6, fs * .024)
+            self.fills = []
+            for _ in range(4):
+                small = Image.effect_noise((int(W / g) + 1, int(H / g) + 1), 70)
+                grain = small.resize((W, H), Image.BILINEAR)
+                im = Image.composite(base, dark, grain.point(lambda v: max(0, min(255, (v - 70) * 3))))
+                im.paste(lite, (0, 0), grain.point(lambda v: max(0, min(255, (v - 168) * 5))))
+                self.fills.append(im)
+            self.fill = self.fills[0]
         elif kind == "chrome":
             self.fill = self._vgrad(["#ffffff", "#c9d8ea", "#7d93b3", "#f7fbff", "#d5e2f2", "#8ea4c4", "#eef5ff"], y0, y1)
         elif kind == "space":
@@ -404,6 +449,8 @@ class Lettering:
             px, py = r.randrange(f.width), r.randrange(f.height)
             if f.getpixel((px, py)) > 200 and all(math.hypot(x + px - a[0], y + py - a[1]) > fs * .2 for a in self.pts):
                 self.pts.append((x + px, y + py, r.random(), r.uniform(.6, 1)))
+        tops = [(x + f.getbbox()[0] / 2 + f.getbbox()[2] / 2, y + f.getbbox()[1], i) for i, (f, _, _, x, y, _) in enumerate(self.parts) if y < y0 + fs * .75]
+        self.bows = tops[min(1, len(tops) - 1)::3]           # har uchinchi harf ustida bantik
         m = max(9, int(W / max(20, fs) * 3.2))
         self.rain = [((i + r.uniform(.15, .85)) / m * W, r.random(), r.uniform(.6, 1), r.choice((-1, 1))) for i in range(m)]
 
@@ -502,6 +549,7 @@ class Lettering:
             self._merge(back, e, x, y - up)
             self._merge(outer, o, x, y - up)
             self._merge(face, f, x, y - up)
+        self.ups = ups
         im = Image.new("RGBA", (W, H))
         self._fx(im, t, front=False)
         if s.get("edge"):
@@ -523,6 +571,8 @@ class Lettering:
         elif kind == "stripe":
             x = int(2 * self.p * (1 - t)) % (2 * self.p)
             col = self.fill.crop((x, 0, x + W, H))
+        elif kind == "glitter":
+            col = self.fills[int(t * N + .5) // 5 % 4]
         elif kind == "multi":
             col = Image.new("RGB", (W, H))
             for (f, o, e, x, y, _), up, c in zip(self.parts, ups, self.cols):
@@ -567,7 +617,7 @@ class Lettering:
     def _fx(self, im, t, front):
         fx, fs, W, H = self.s["fx"], self.fs, self.W, self.H
         x0, y0, x1, y1 = self.box
-        if front and fx in ("spark", "crown", "snow", "frost", "neon", "heart"):
+        if front and fx in ("spark", "crown", "bow", "snow", "frost", "neon", "heart"):
             pts = self.pts if fx == "spark" else self.pts[:len(self.pts) // 2]
             if fx != "neon":
                 for x, y, ph, z in pts:
@@ -611,6 +661,11 @@ class Lettering:
                 x = x0 + (i + .5) / m * (x1 - x0)
                 z = fs * (.5 - .3 * v)
                 stamp(im, sprite("flame", z, "#f0330f"), x + math.sin(math.tau * (v + i * .3)) * fs * .03, y0 + fs * .2 - v * fs * .36, 8 * math.sin(i + math.tau * v), min(1, (1 - v) * 2.5))
+        elif fx == "bow" and front:
+            ups = getattr(self, "ups", None)
+            for i, (x, y, k) in enumerate(getattr(self, "bows", [((x0 + x1) / 2, y0, None)])):
+                z = fs * .56
+                stamp(im, sprite("bow", z), x, y - z * .22 - (ups[k] if ups and k is not None else 0), 5 * math.sin(math.tau * (t + i * .3)))
         elif fx == "crown" and front:
             z = fs * .62
             stamp(im, sprite("crown", z), (x0 + x1) / 2, y0 - z * .2 - abs(math.sin(math.tau * t)) * fs * .07, 5 * math.sin(math.tau * t))
@@ -685,7 +740,7 @@ class StyledPicture:
         im = ImageOps.exif_transpose(Image.open(io.BytesIO(raw))).convert("RGBA")
         lay = Lettering.__new__(Lettering)
         lay.s, lay.W, lay.H, lay.fs = s, size, size, size * .34
-        fill = s["fill"][1:4] if s["fill"][0] == "v" else ("#ff4d8d", "#ffd60a", "#2fb5ff")
+        fill = s["fill"][1:4] if s["fill"][0] in ("v", "glitter") else ("#ff4d8d", "#ffd60a", "#2fb5ff")
         if im.getchannel("A").getextrema()[0] > 250:
             im = ImageOps.fit(im, (q, q), Image.LANCZOS, centering=(.5, .35))
             m = Image.new("L", (q * 4, q * 4))
@@ -908,6 +963,175 @@ def template_fill(raw, text, fname):
     if len(out) > 64 * 1024:
         raise TemplateError("Natija 64 KB dan oshib ketdi. Qisqaroq ism yoki soddaroq shrift tanlang.")
     return out
+
+
+# ================================================================ vektorli 3D yozuv
+OP = 176                                                     # 60 kadr/s da 2.93 soniya
+_ease = {"i": {"x": .4, "y": 1}, "o": {"x": .6, "y": 0}}
+
+
+def _one(e):
+    return {k: {a: [v] for a, v in q.items()} for k, q in e.items()}
+
+
+def _key(t, s, e=_ease):
+    return dict(t=t, s=s, **e)
+
+
+def _hold(t, s):
+    return {"t": t, "s": s, "h": 1}
+
+
+def _end(s):
+    return {"t": OP, "s": s}
+
+
+def _c(h):
+    return [round(v / 255, 3) for v in rgb(h)]
+
+
+def _path(v, i=None, o=None):
+    q = lambda p: [[round(float(x), 1), round(float(y), 1)] for x, y in p]
+    z = [[0, 0]] * len(v)
+    return {"ty": "sh", "ks": {"a": 0, "k": {"c": True, "v": q(v), "i": q(i) if i else z, "o": q(o) if o else z}}}
+
+
+def _fill(c):
+    return {"ty": "fl", "c": {"a": 0, "k": _c(c) + [1]}, "o": {"a": 0, "k": 100}, "r": 1}
+
+
+def _line(c, w):
+    return {"ty": "st", "c": {"a": 0, "k": _c(c) + [1]}, "o": {"a": 0, "k": 100}, "w": {"a": 0, "k": round(w, 1)}, "lc": 2, "lj": 2}
+
+
+def _grad(p, q, stops):
+    return {"ty": "gf", "o": {"a": 0, "k": 100}, "r": 1, "t": 1, "s": {"a": 0, "k": list(p)}, "e": {"a": 0, "k": list(q)},
+            "g": {"p": len(stops), "k": {"a": 0, "k": [x for a, c in stops for x in [a] + _c(c)]}}}
+
+
+def _group(paths, paint, p=(0, 0)):
+    return {"ty": "gr", "it": [*paths, *paint, {"ty": "tr", "p": {"a": 0, "k": [round(p[0], 1), round(p[1], 1)]}, "a": {"a": 0, "k": [0, 0]},
+                                                 "s": {"a": 0, "k": [100, 100]}, "r": {"a": 0, "k": 0}, "o": {"a": 0, "k": 100}}]}
+
+
+def _layer(name, shapes, p, s=None, o=None, r=None, a=(0, 0)):
+    an = lambda v, d: {"a": 1, "k": v} if isinstance(v, list) and v and isinstance(v[0], dict) else {"a": 0, "k": d if v is None else v}
+    return {"ddd": 0, "ty": 4, "nm": name, "sr": 1, "ks": {"o": an(o, 100), "r": an(r, 0), "p": an(p, [0, 0, 0]), "a": {"a": 0, "k": [a[0], a[1], 0]}, "s": an(s, [100, 100, 100])},
+            "ao": 0, "shapes": shapes, "ip": 0, "op": OP, "st": 0, "bm": 0}
+
+
+def letter_shapes(paths, top, low, h, vec):
+    """Bitta harfning 3D ko'rinishi: tepadan pastga qatlamlar."""
+    face, light, shade, wall, line, edge = vec
+    e, n = h * .2, 9
+    out = [_group(paths, [_grad((0, top), (0, low), list(zip((0, .44, .5, 1), face)))]),
+           _group(paths, [_line(light, h * .05)], (-h * .006, -h * .012)),
+           _group(paths, [_line(shade, h * .075)], (h * .008, h * .014))]
+    a, z = rgb(wall[0]), rgb(wall[1])
+    for q in range(1, n + 1):
+        c = "#%02x%02x%02x" % tuple(int(x + (y - x) * (q / n) ** .8) for x, y in zip(a, z))
+        out.append(_group(paths, [_fill(c), _line(c, h * .07)], (e * .55 * q / n, e * q / n)))
+    for c, w in ((line, .2), (edge, .25)):
+        out += [_group(paths, [_line(c, h * w)], (e * .55 * q, e * q)) for q in (.5, 0, 1)]
+    return out
+
+
+def place_letters(text, box, fname, vec):
+    """Har harf uchun (belgi, qatlam shakllari, x, y, balandlik)."""
+    _, (a, b, c, d) = text_paths(text, fname)
+    f = fonttools().TTFont(io.BytesIO(data(fname)))
+    gs, cm, u = f.getGlyphSet(), f.getBestCmap(), 100 / f["head"].unitsPerEm
+    z = min((box[2] - box[0]) / (c - a), (box[3] - box[1]) / (d - b))
+    ox, oy, cur, out = (box[0] + box[2]) / 2 - z * (a + c) / 2, (box[1] + box[3]) / 2 - z * (b + d) / 2, 0, []
+    cap = 70 * z
+    for ch in text:
+        if ord(ch) not in cm:
+            continue
+        if ch != " ":
+            p, (x0, y0, x1, y1) = text_paths(ch, fname)
+            cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+            sc = lambda q: [(x * z, y * z) for x, y in q]
+            paths = [_path([((x - cx) * z, (y - cy) * z) for x, y in v], sc(i), sc(o)) for v, i, o in p]
+            out.append((ch, letter_shapes(paths, (y0 - cy) * z, (y1 - cy) * z, cap, vec), ox + z * (cur + cx), oy + z * cy, cap))
+        cur += gs[cm[ord(ch)]].width * u
+    return out
+
+
+def spark_layer(x, y, t, size=64):
+    k = lambda i: size if i % 2 == 0 else size * .13
+    star = _path([(k(i) * math.sin(i * math.pi / 4), -k(i) * math.cos(i * math.pi / 4)) for i in range(8)])
+    return _layer("*", [_group([star], [_fill("#ffffff")])], [x, y, 0],
+                  [_hold(0, [0, 0, 100]), _key(t, [0, 0, 100]), _key(t + 13, [100, 100, 100]), _key(t + 26, [0, 0, 100]), _end([0, 0, 100])], None,
+                  [_key(t, [0], _one(_ease)), _key(t + 26, [60], _one(_ease)), _end([60])])
+
+
+def tgs_pack(layers, dx=0, dy=0, scale=None):
+    """layers: [(qatlam, chap chegara, o'ng chegara)]. 512x512 oynani .TGS qiladi."""
+    out = []
+    if scale:
+        out.append({"ddd": 0, "ty": 3, "nm": "n", "sr": 1, "ks": {"o": {"a": 0, "k": 0}, "r": {"a": 0, "k": 0}, "p": {"a": 0, "k": [round(-dx * scale, 1), round(-dy * scale, 1), 0]},
+                    "a": {"a": 0, "k": [0, 0, 0]}, "s": {"a": 0, "k": [round(scale * 100, 2)] * 2 + [100]}}, "ao": 0, "ip": 0, "op": OP, "st": 0, "bm": 0, "ind": 1})
+    for l, a, b in layers:
+        if not scale and (b < dx or a > dx + 512):
+            continue
+        l = json.loads(json.dumps(l))
+        if scale:
+            l["parent"] = 1
+        else:
+            p = l["ks"]["p"]
+            for v in ([q["s"] for q in p["k"]] if p["a"] else [p["k"]]):
+                v[0], v[1] = round(v[0] - dx, 1), round(v[1] - dy, 1)
+        l["ind"] = len(out) + 1
+        out.append(l)
+    raw = json.dumps({"tgs": 1, "v": "5.5.2", "fr": 60, "ip": 0, "op": OP, "w": 512, "h": 512, "nm": "", "ddd": 0, "assets": [], "layers": out}, separators=(",", ":")).encode()
+    raw = gzip.compress(raw, 9)
+    if len(raw) > 64 * 1024:
+        raise TemplateError("Yozuv juda uzun, qisqaroq yozing.")
+    return raw
+
+
+def vector_text(text, style, kind):
+    """Istalgan so'z: tiniq 3D emoji bo'laklari yoki bitta stiker (.TGS)."""
+    s = style_of(style)
+    text, fname = text.upper(), s["font"]
+    if kind == "e":
+        lines, h = [text], 200
+    else:
+        lines, h = split_lines(text), 200
+    size = []
+    for l in lines:
+        _, (a, b, c, d) = text_paths(l, fname)
+        size.append(((c - a) / 70 * h, (d - b) / 70 * h))
+    w = max(q[0] for q in size)
+    if kind == "e":
+        tiles = max(1, min(8, math.ceil((w + 110) / 512)))
+        k = min(1, (512 * tiles - 110) / w) if tiles == 8 else min(1.35, (512 * tiles - 110) / w)
+        W, H = 512 * tiles, 512
+        boxes = [((W - w * k) / 2 - 10, 256 - size[0][1] * k / 2 - 16, (W + w * k) / 2 - 10, 256 + size[0][1] * k / 2 - 16)]
+    else:
+        W, H, y, boxes = w + 120, 0, 60, []
+        for q in size:
+            boxes.append(((W - q[0]) / 2 - 10, y, (W + q[0]) / 2 - 10, y + q[1]))
+            y += q[1] + h * .5
+        H = y
+    let, n, stars = [], sum(len(l.replace(" ", "")) for l in lines), []
+    r = random.Random(text)
+    for l, box in zip(lines, boxes):
+        for ch, shp, x, y, cap in place_letters(l, box, fname, s["vec"]):
+            t = 14 + int(len(let) * min(5, 46 / n))
+            wave = 104 + int((x / W) * 34)
+            pos = [_hold(0, [x, y, 0]), _hold(8, [x, y + cap * 1.1, 0]), _key(t, [x, y + cap * 1.1, 0]), _key(t + 14, [x, y - cap * .16, 0]), _key(t + 22, [x, y, 0]),
+                   _key(wave, [x, y, 0]), _key(wave + 9, [x, y - cap * .14, 0]), _key(wave + 18, [x, y, 0]), _end([x, y, 0])]
+            sc = [_hold(0, [100, 100, 100]), _hold(8, [55, 55, 100]), _key(t, [55, 55, 100]), _key(t + 14, [108, 108, 100]), _key(t + 22, [100, 100, 100]), _end([100, 100, 100])]
+            op = [_key(0, [100], _one(_ease)), _hold(7, [0]), _key(t, [0], _one(_ease)), _hold(t + 6, [100]), _end([100])]
+            let.append((_layer(ch, shp, pos, sc, op), x - cap * 1.1, x + cap * 1.1))
+            if len(let) % 3 == 1:
+                stars.append((spark_layer(x + r.uniform(-.3, .3) * cap, y - r.uniform(.1, .5) * cap, r.randint(92, 140), 60), x - 100, x + 100))
+    layers = stars + let
+    if kind == "e":
+        return [tgs_pack(layers, 512 * i) for i in range(tiles)]
+    k = 512 / max(W, H)
+    return [tgs_pack(layers, (W - 512 / k) / 2, (H - 512 / k) / 2, k)]
 
 
 # ================================================================ videodan
@@ -1384,7 +1608,16 @@ def catalog(text, styles=None, names=None):
         s = style_of(st)
         x, y = i % cols * cw, i // cols * ch
         d.rounded_rectangle((x + 8, y + 8, x + cw - 8, y + ch - 8), 22, fill=(38, 52, 84))
-        p = Lettering(text, st, cw - 40, 160).frame(0 if s.get("move") == "fly" else .3)
+        p = None
+        if s.get("vec"):
+            try:
+                q = tgs_frames(vector_text(text, st, "s")[0], 30, 380)[0]
+                q = ImageOps.contain(q.crop(q.getbbox()), (cw - 40, 160), Image.LANCZOS)
+                p = Image.new("RGBA", (cw - 40, 160))
+                p.paste(q, ((p.width - q.width) // 2, (p.height - q.height) // 2))
+            except Exception:
+                log.exception("Vektor namunasi chizilmadi")
+        p = p or Lettering(text, st, cw - 40, 160).frame(0 if s.get("move") == "fly" else .3)
         im.paste(p, (x + 20, y + 56), p)
         d.rounded_rectangle((x + 18, y + 18, x + 66, y + 54), 12, fill=(255, 205, 60))
         d.text((x + 42, y + 36), str(i + 1), font=font("mont.ttf", 24), fill=(40, 25, 0), anchor="mm")
@@ -1415,6 +1648,10 @@ def ready_zip(raw):
             lines = z.read(i).decode("utf-8", "replace").split("\n")
             title = lines[0].strip()[:60] or title
             emo = (lines[1].strip() if len(lines) > 1 else "") or emo
+        elif name.endswith(".tgs"):
+            if i.file_size > 64 * 1024:
+                raise ValueError(f"{i.filename} juda katta, 64 KB dan oshmasin.")
+            (stickers if "stiker" in name else emojis).append(z.read(i))
         elif name.endswith(".webm"):
             if i.file_size > 256 * 1024:
                 raise ValueError(f"{i.filename} juda katta, 256 KB dan oshmasin.")
@@ -1424,7 +1661,7 @@ def ready_zip(raw):
                 raise ValueError(f"{i.filename} juda katta, emoji 64 KB dan oshmasin.")
             (emojis if small else stickers).append(blob)
     if not emojis and not stickers:
-        raise ValueError("Zip ichida .webm animatsiya topilmadi.")
+        raise ValueError("Zip ichida .tgs yoki .webm animatsiya topilmadi.")
     if len(emojis) > 120 or len(stickers) > 50:
         raise ValueError("Zipda animatsiya juda ko'p.")
     return title, emo, emojis, stickers
@@ -1432,8 +1669,8 @@ def ready_zip(raw):
 
 def warm():
     try:
-        lottie()
         fonttools()
+        lottie()
     except Exception:
         log.exception("TGS kutubxonasi o'rnatilmadi, emojilarning rasmchasi ishlatiladi")
 
@@ -1462,7 +1699,24 @@ def main():
     async def start(update, context):
         for k in ("text", "photo", "clip", "style", "next"):
             context.user_data.pop(k, None)
-        await context.bot.send_message(update.effective_chat.id, HELLO)
+        await context.bot.send_message(update.effective_chat.id, HELLO, reply_markup=KB([[B("🎨 O'zim uslub yarataman", callback_data="u:new")]]))
+
+    async def on_create(update, context):
+        """Uslubni noldan yaratish: rang, chegara, keyin harakat, bezak va shrift."""
+        chat_id, q = update.effective_chat.id, update.callback_query
+        if q:
+            await q.answer()
+        step = q.data.split(":") if q else ["u", "new"]
+        if step[1] == "new":
+            b = [B(f[0], callback_data=f"u:f:{i}") for i, f in enumerate(FILLS)]
+            await context.bot.send_message(chat_id, "🎨 Yangi uslub, 1-qadam. Harflar qaysi rangda bo'lsin?", reply_markup=KB([b[i:i + 3] for i in range(0, len(b), 3)]))
+        elif step[1] == "f":
+            b = [B(l[0], callback_data=f"u:l:{int(step[2])}:{i}") for i, l in enumerate(LINES)]
+            await context.bot.send_message(chat_id, f"Harflar: {FILLS[int(step[2])][0]}\n\n2-qadam. Chegarasi qaysi rangda bo'lsin?",
+                                           reply_markup=KB([b[i:i + 2] for i in range(0, len(b), 2)] + [[B("⬅️ Orqaga", callback_data="u:new")]]))
+        else:
+            f, l = FILLS[int(step[2])], LINES[int(step[3])]
+            await preview(context, chat_id, f"w0{f[1]}{f[2]}{f[3]}{f[4]}{l[1]}ffffff{l[2]}00")
 
     # O'rganilgan uslublar qadab qo'yilgan xabarda turadi: Render qayta yonsa ham yo'qolmaydi
     async def my_styles(context, chat_id):
@@ -1472,7 +1726,7 @@ def main():
             try:
                 m = (await context.bot.get_chat(chat_id)).pinned_message
                 if m and m.text and m.text.startswith("🎨 Mening uslublarim"):
-                    ud["mine"] = re.findall(r"\b[fwjnm][0-7][vr][0-9a-f]{30}[0-9][01](?:[0-7](?:[0-9a-z]{24})?)?\b", m.text)
+                    ud["mine"] = re.findall(r"\b[fwjnm][0-7][vrg][0-9a-f]{30}[0-9][01](?:[0-8](?:[0-9a-z]{24})?)?\b", m.text)
                     ud["tpl"] = re.findall(r"^T[0-7]:\S+$", m.text, re.M)
                     ud["mine_msg"] = m.message_id
             except Exception:
@@ -1511,8 +1765,8 @@ def main():
         mv = [B(("✅ " if k == code[0] else "") + v, callback_data="p:" + k + code[1:]) for k, v in MOVES.items() if k != "m" or len(code) > 36]
         now = int(code[35:36] or 0)
         de = [B(("✅" if k == now else "") + e, callback_data="p:" + code[:35] + str(k) + code[36:]) for k, (_, e) in enumerate(DECOR)]
-        await context.bot.send_photo(chat_id, pic, caption=f"Uslubini oldim! 🎨\nHarakati: {MOVES[code[0]]}\nBezagi: {DECOR[now][1]}\n\n"
-                                     "1️⃣ Harakati yoki bezagini almashtirsa bo'ladi (pastdagi tugmalar)\n2️⃣ So'ng eng o'xshash shriftni tanlang 👇",
+        await context.bot.send_photo(chat_id, pic, caption=f"Uslub tayyor! 🎨\nHarakati: {MOVES[code[0]]}\nBezagi: {DECOR[now][1]}\n\n"
+                                     "1️⃣ Harakati yoki bezagini almashtirsa bo'ladi (pastdagi tugmalar)\n2️⃣ So'ng yoqqan shriftni tanlang, uslub saqlanadi 👇",
                                      reply_markup=KB([b[:4], b[4:], mv[:2], mv[2:4], *([mv[4:]] if mv[4:] else []), de[:4], de[4:]]), **KW)
 
     async def study(context, chat_id, file_ids, spare=None, emoji=None):
@@ -1790,7 +2044,7 @@ def main():
                 raw = None
                 if photo or clip:
                     raw = bytes(await (await bot.get_file(photo or clip, **KW)).download_as_bytearray(**KW))
-                pack = None
+                pack, parts = None, 1
                 for i, j in enumerate(jobs):
                     if len(jobs) > 1:
                         try:
@@ -1803,23 +2057,26 @@ def main():
                         pack = await put(bot, uid, "emoji" if kind == "e" else "stiker", "Emojilarim" if kind == "e" else "Stikerlarim",
                                          [InputSticker(sticker=tgs, emoji_list=["🎨"], format=StickerFormat.ANIMATED)], kind == "e")
                         continue
-                    if clip:
+                    fmt = StickerFormat.VIDEO
+                    if text and style_of(j).get("vec"):
+                        vids, emo, fmt = await asyncio.to_thread(vector_text, text, j, kind), style_of(j)["emo"], StickerFormat.ANIMATED
+                    elif clip:
                         vids, emo = await asyncio.to_thread(clip_video, raw, j, kind, sec), SHAPES[j][1]
                     elif photo:
                         scene = await asyncio.to_thread(Picture if isinstance(j, int) else StyledPicture, raw, j, 200 if kind == "e" else 512)
                         vids, emo = await asyncio.to_thread(make_videos, scene, 1 if kind == "e" else 0), MOTIONS[j][1] if isinstance(j, int) else "🎨"
                     else:
                         vids, emo = await asyncio.to_thread(lettering_videos, text, j, kind), style_of(j)["emo"]
-                    items = [InputSticker(sticker=v, emoji_list=[emo], format=StickerFormat.VIDEO) for v in vids]
+                    parts = len(vids)
+                    items = [InputSticker(sticker=v, emoji_list=[emo], format=fmt) for v in vids]
                     pack = await put(bot, uid, "emoji" if kind == "e" else "stiker", "Emojilarim" if kind == "e" else "Stikerlarim", items, kind == "e")
             rows = [[B("🎨 Boshqa uslub", callback_data="again")]] if text else []
             rows.append([B("✍️ Yangi yozuv", callback_data="new")])
             more = "\n\n✍️ Yana ism yozing yoki rasm yuboring, shu uslubda davom etaman. Boshqa uslub uchun /start." if ud.get("next") else ""
             if kind == "e":
-                parts = tiles_for(text) if text and not str(style).startswith("T") else 1
                 note = f"\n\nYozuv {parts} ta bo'lakdan iborat. To'plam oxiridagi {parts} tasini ketma-ket bossangiz, so'z to'liq chiqadi." if parts > 1 and style != "all" else ""
                 if parts > 1 and style == "all":
-                    note = f"\n\nHar bir uslub {parts} ta bo'lakdan iborat, ketma-ket bossangiz so'z to'liq chiqadi."
+                    note = f"\n\nHar bir uslub bir necha bo'lakdan iborat, ketma-ket bossangiz so'z to'liq chiqadi."
                 rows.insert(0, [B("💎 Emojilarimni ochish", url=f"https://t.me/addemoji/{pack}")])
                 await bot.send_message(chat_id, "Premium emoji tayyor! ✅" + note + more, reply_markup=KB(rows))
             else:
@@ -1886,7 +2143,7 @@ def main():
                 except BadRequest:
                     have = 0
                 for blob in blobs[have:]:
-                    it = InputSticker(sticker=blob, emoji_list=[emo], format=StickerFormat.VIDEO)
+                    it = InputSticker(sticker=blob, emoji_list=[emo], format=StickerFormat.ANIMATED if blob[:2] == b"\x1f\x8b" else StickerFormat.VIDEO)
                     if have:
                         await calm(lambda: bot.add_sticker_to_set(user_id=uid, name=pack, sticker=it, **KW))
                     else:
@@ -1903,7 +2160,7 @@ def main():
 
     async def setup(app):
         try:
-            await app.bot.set_my_commands([BotCommand("start", "Yangi yozuv yasash"), BotCommand("rtz", "RTZ emojilari")])
+            await app.bot.set_my_commands([BotCommand("start", "Yangi yozuv yasash"), BotCommand("uslub", "O'zim uslub yarataman"), BotCommand("rtz", "RTZ emojilari")])
         except Exception:
             log.exception("Buyruqlar ro'yxati o'rnatilmadi")
         asyncio.get_running_loop().run_in_executor(None, ffmpeg_path)
@@ -1914,6 +2171,8 @@ def main():
     app = Application.builder().token(os.environ["BOT_TOKEN"]).post_init(setup).build()
     app.add_handler(CommandHandler(["start", "help", "new", "yozuv"], start))
     app.add_handler(CommandHandler("rtz", on_rtz, block=False))
+    app.add_handler(CommandHandler("uslub", on_create, block=False))
+    app.add_handler(CallbackQueryHandler(on_create, pattern=r"^u:(new|f:\d+|l:\d+:\d)$", block=False))
     app.add_handler(CallbackQueryHandler(on_pick, pattern=r"^(s:(\d+|all)|m:\d|v:\d|z:\w{35,60})$"))
     app.add_handler(CallbackQueryHandler(on_learn, pattern=r"^learn$", block=False))
     app.add_handler(CallbackQueryHandler(on_move, pattern=r"^p:", block=False))
