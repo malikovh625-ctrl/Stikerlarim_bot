@@ -1,7 +1,9 @@
 """Animatsiyali yozuvlardan Premium emoji va stiker yasaydigan Telegram bot."""
 import asyncio
 import colorsys
+import gzip
 import io
+import json
 import logging
 import math
 import os
@@ -14,6 +16,7 @@ import tempfile
 import threading
 import time
 import zipfile
+import zlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
@@ -739,6 +742,174 @@ class StyledPicture:
         return out
 
 
+# ================================================================ usta bergan shablon (.TGS / Lottie JSON)
+# Shablonda so'z turadigan qatlam nomi ISM bo'ladi (soyasi bo'lsa: ISM 2, ISM 3 ...).
+# Bot faqat shu qatlamdagi harflarni almashtiradi, qolgan hamma narsa va harakat o'zidek qoladi.
+class TemplateError(Exception):
+    pass
+
+
+def fonttools():
+    try:
+        import fontTools.ttLib
+    except ImportError:
+        subprocess.run([sys.executable, "-m", "pip", "install", "-q", "fonttools"], check=True, timeout=300)
+        import importlib
+        importlib.invalidate_caches()
+        import fontTools.ttLib
+    return fontTools.ttLib
+
+
+def text_paths(text, fname):
+    """So'zning konturlari: [(v, i, o), ...] va chegarasi."""
+    from io import BytesIO
+    f = fonttools().TTFont(BytesIO(data(fname)))
+    from fontTools.pens.basePen import decomposeQuadraticSegment
+    from fontTools.pens.recordingPen import DecomposingRecordingPen
+    gs, cm, k = f.getGlyphSet(), f.getBestCmap(), 100 / f["head"].unitsPerEm
+    out, x0 = [], 0
+    for ch in text:
+        g = cm.get(ord(ch))
+        if not g:
+            continue
+        pen = DecomposingRecordingPen(gs)
+        gs[g].draw(pen)
+        pt = lambda p: ((p[0] + x0) * k, -p[1] * k)
+        cur = None
+        for op, a in pen.value:
+            if op == "moveTo":
+                cur = [[pt(a[0])], [(0, 0)], [(0, 0)]]
+            elif op == "lineTo":
+                cur[0].append(pt(a[0])); cur[1].append((0, 0)); cur[2].append((0, 0))
+            elif op in ("curveTo", "qCurveTo"):
+                segs = []
+                if op == "curveTo":
+                    segs = [[pt(p) for p in a]]
+                else:
+                    if a[-1] is None:                        # boshlang'ich nuqtasiz kontur
+                        off = [p for p in a if p]
+                        st = ((off[-1][0] + off[0][0]) / 2, (off[-1][1] + off[0][1]) / 2)
+                        cur, a = [[pt(st)], [(0, 0)], [(0, 0)]], [*off, st]
+                    last = cur[0][-1]
+                    for c, e in decomposeQuadraticSegment(a):
+                        c, e = pt(c), pt(e)
+                        segs.append([tuple(l + (q - l) * 2 / 3 for l, q in zip(last, c)), tuple(l + (q - l) * 2 / 3 for l, q in zip(e, c)), e])
+                        last = e
+                for c1, c2, e in segs:
+                    l = cur[0][-1]
+                    cur[2][-1] = (c1[0] - l[0], c1[1] - l[1])
+                    cur[0].append(e); cur[1].append((c2[0] - e[0], c2[1] - e[1])); cur[2].append((0, 0))
+            elif cur:
+                if len(cur[0]) > 1 and math.dist(cur[0][0], cur[0][-1]) < .01:      # yopilish nuqtasi takrorlanmasin
+                    cur[1][0] = cur[1][-1]
+                    for q in cur:
+                        q.pop()
+                out.append(cur)
+                cur = None
+        x0 += gs[g].width
+    pts = [p for c in out for p in c[0]]
+    if not pts:
+        raise TemplateError("Bu yozuvni chiza olmadim")
+    return out, (min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts))
+
+
+def template_load(raw):
+    try:
+        d = json.loads(gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+        layers = list(d["layers"]) + [l for a in d.get("assets", []) for l in a.get("layers", [])]
+    except Exception:
+        raise TemplateError("Bu fayl .TGS yoki Lottie JSON shabloni emas.")
+    slots = [l for l in layers if l.get("ty") == 4 and re.match(r"(ism|name|text)\b", str(l.get("nm", "")).strip().lower())]
+    if not slots:
+        raise TemplateError("Shablonda ISM nomli qatlam yo'q. Ustadan so'rang: so'z turgan qatlam nomini ISM qilib qo'ysin "
+                            "(harflar shape/kontur holatida bo'lsin).")
+    return d, slots
+
+
+PAINTS = ("fl", "gf", "st", "gs")
+
+
+def template_fill(raw, text, fname):
+    """Shablondagi so'z o'rniga yangi ismni qo'yadi. Tayyor .TGS baytlarini qaytaradi."""
+    d, slots = template_load(raw)
+    if fname in LATIN_ONLY and any(ord(c) > 126 for c in text):
+        fname = "fira.ttf"
+    paths, (x0, y0, x1, y1) = text_paths(text, fname)
+
+    def val(p, dflt):
+        if not p:
+            return dflt
+        k = p.get("k", dflt)
+        return k[0].get("s", dflt) if p.get("a") and isinstance(k, list) and k and isinstance(k[0], dict) else k
+
+    def leaves(items, m, found):
+        tr = next((i for i in items if i.get("ty") == "tr"), None)
+        if tr:
+            p, a, sc = val(tr.get("p"), [0, 0]), val(tr.get("a"), [0, 0]), val(tr.get("s"), [100, 100])
+            kx, ky = sc[0] / 100, sc[1] / 100
+            m = (m[0] * kx, m[1] * ky, m[2] + m[0] * (p[0] - a[0] * kx), m[3] + m[1] * (p[1] - a[1] * ky))
+        if any(i.get("ty") in PAINTS for i in items):
+            found.append((items, m))
+        else:
+            for i in items:
+                if i.get("ty") == "gr":
+                    leaves(i["it"], m, found)
+
+    def shapes(items, m):
+        for i in items:
+            if i.get("ty") == "sh":
+                k = val(i["ks"], None)
+                k = k[0] if isinstance(k, list) else k
+                for x, y in k["v"]:
+                    yield m[2] + m[0] * x, m[3] + m[1] * y
+            elif i.get("ty") == "gr":
+                sub = []
+                leaves([q for q in i["it"] if q.get("ty") == "tr"] + [{"ty": "fl"}], m, sub)
+                yield from shapes(i["it"], sub[0][1])
+
+    for l in slots:
+        found = []
+        leaves(l["shapes"], (1, 1, 0, 0), found)
+        pts = [p for items, m in found for p in shapes(items, m)]
+        if not pts:
+            raise TemplateError("ISM qatlamida harf konturlari topilmadi.")
+        bx0, by0, bx1, by1 = min(p[0] for p in pts), min(p[1] for p in pts), max(p[0] for p in pts), max(p[1] for p in pts)
+        k = min((bx1 - bx0) / (x1 - x0), (by1 - by0) * 1.15 / (y1 - y0))
+        dx, dy = (bx0 + bx1) / 2 - k * (x0 + x1) / 2, (by0 + by1) / 2 - k * (y0 + y1) / 2
+        rd = lambda v: round(v, 1)
+        new = [{"ty": "sh", "ks": {"a": 0, "k": {"c": True, "v": [[rd(x * k + dx), rd(y * k + dy)] for x, y in v],
+                                              "i": [[rd(x * k), rd(y * k)] for x, y in i], "o": [[rd(x * k), rd(y * k)] for x, y in o]}}} for v, i, o in paths]
+        groups, seen = [], set()
+        for items, m in found:
+            paints = []
+            for p in items:
+                if p.get("ty") not in PAINTS:
+                    continue
+                p = json.loads(json.dumps(p))
+                for q in ("s", "e"):                             # gradient nuqtalari
+                    if p["ty"] in ("gf", "gs") and q in p and not p[q].get("a"):
+                        p[q]["k"] = [m[2] + m[0] * p[q]["k"][0], m[3] + m[1] * p[q]["k"][1]]
+                if "w" in p and not p["w"].get("a"):
+                    p["w"]["k"] = p["w"]["k"] * abs(m[0])
+                paints.append(p)
+            key = json.dumps([{a: b for a, b in p.items() if a not in ("s", "e", "nm", "ix", "mn", "cix", "hd")} for p in paints])
+            if key in seen:                                      # har harfga alohida berilgan bir xil bo'yoq
+                continue
+            seen.add(key)
+            if fname in JOINED:
+                paints.sort(key=lambda p: p["ty"] in ("st", "gs"))
+            groups.append({"ty": "gr", "it": new + paints + [{"ty": "tr", "p": {"a": 0, "k": [0, 0]}, "a": {"a": 0, "k": [0, 0]}, "s": {"a": 0, "k": [100, 100]},
+                                                              "r": {"a": 0, "k": 0}, "o": {"a": 0, "k": 100}}]})
+        l["shapes"] = groups
+    d["tgs"] = 1
+    if d.get("w") != 512 or d.get("h") != 512 or d.get("fr", 60) not in (30, 60) or (d["op"] - d["ip"]) / d["fr"] > 3.01:
+        raise TemplateError("Shablon 512x512, 30 yoki 60 kadr va 3 soniyadan oshmagan bo'lishi kerak.")
+    out = gzip.compress(json.dumps(d, separators=(",", ":"), ensure_ascii=False).encode(), 9)
+    if len(out) > 64 * 1024:
+        raise TemplateError("Natija 64 KB dan oshib ketdi. Qisqaroq ism yoki soddaroq shrift tanlang.")
+    return out
+
+
 # ================================================================ videodan
 SHAPES = [("⭕ Doira", "🎬"), ("🏅 Oltin ramka", "⭐"), ("❤️ Yurak", "❤️"), ("🎞 To'liq kadr", "🎬"), ("✂️ Faqat yozuvni qirqib olish", "✂️")]
 
@@ -1232,9 +1403,37 @@ HELLO = ("Salom! 👋 Men yozuvingizdan harakatlanadigan 💎 Premium emoji va �
          "🎨 Yoqqan tayyor stiker yoki Premium emojini yuboring, ism yoki rasmingizni o'shaning uslubida yasayman.")
 
 
+def ready_zip(raw):
+    """Zipdan (nomi, emojisi, emoji videolari, stiker videolari). nom.txt: 1-qator nomi, 2-qator emojisi."""
+    z = zipfile.ZipFile(io.BytesIO(raw))
+    title, emo, emojis, stickers = "Animatsiyalar", "✨", [], []
+    files = [i for i in z.infolist() if not i.is_dir() and not i.filename.startswith("__MACOSX")]
+    order = lambda i: [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", i.filename.lower())]
+    for i in sorted(files, key=order):
+        name = i.filename.lower()
+        if name.endswith("nom.txt") and i.file_size < 500:
+            lines = z.read(i).decode("utf-8", "replace").split("\n")
+            title = lines[0].strip()[:60] or title
+            emo = (lines[1].strip() if len(lines) > 1 else "") or emo
+        elif name.endswith(".webm"):
+            if i.file_size > 256 * 1024:
+                raise ValueError(f"{i.filename} juda katta, 256 KB dan oshmasin.")
+            blob = z.read(i)
+            small = b"\xb0\x81\x64" in blob[:1500] and b"\xba\x81\x64" in blob[:1500]      # 100x100
+            if small and len(blob) > 64 * 1024:
+                raise ValueError(f"{i.filename} juda katta, emoji 64 KB dan oshmasin.")
+            (emojis if small else stickers).append(blob)
+    if not emojis and not stickers:
+        raise ValueError("Zip ichida .webm animatsiya topilmadi.")
+    if len(emojis) > 120 or len(stickers) > 50:
+        raise ValueError("Zipda animatsiya juda ko'p.")
+    return title, emo, emojis, stickers
+
+
 def warm():
     try:
         lottie()
+        fonttools()
     except Exception:
         log.exception("TGS kutubxonasi o'rnatilmadi, emojilarning rasmchasi ishlatiladi")
 
@@ -1251,9 +1450,10 @@ def main():
 
     lock = asyncio.Lock()
 
-    def style_kb(mine):
+    def style_kb(mine, tpl=()):
         b = [B(f"{i + 1} {s['emo']}", callback_data=f"s:{i}") for i, s in enumerate(STYLES)]
         b += [B(f"{len(STYLES) + i + 1} 🎨", callback_data=f"z:{c}") for i, c in enumerate(mine)]
+        b += [B(f"📄 {i + 1}-shablon", callback_data=f"t:{i}") for i in range(len(tpl))]
         return KB([b[i:i + 5] for i in range(0, len(b), 5)] + [[B(f"🎁 Hammasi, {len(STYLES)} xil uslubda", callback_data="s:all")]])
 
     def kind_kb(back):
@@ -1268,11 +1468,12 @@ def main():
     async def my_styles(context, chat_id):
         ud = context.user_data
         if ud.get("mine") is None:
-            ud["mine"], ud["mine_msg"] = [], None
+            ud["mine"], ud["tpl"], ud["mine_msg"] = [], [], None
             try:
                 m = (await context.bot.get_chat(chat_id)).pinned_message
                 if m and m.text and m.text.startswith("🎨 Mening uslublarim"):
                     ud["mine"] = re.findall(r"\b[fwjnm][0-7][vr][0-9a-f]{30}[0-9][01](?:[0-7](?:[0-9a-z]{24})?)?\b", m.text)
+                    ud["tpl"] = re.findall(r"^T[0-7]:\S+$", m.text, re.M)
                     ud["mine_msg"] = m.message_id
             except Exception:
                 log.exception("Uslublar o'qilmadi")
@@ -1280,10 +1481,14 @@ def main():
 
     async def save_style(context, chat_id, code):
         mine = await my_styles(context, chat_id)
-        if code not in mine:
+        tpl = context.user_data["tpl"]
+        if code.startswith("T"):
+            tpl[:] = [c for c in tpl if c[3:] != code[3:]] + [code]
+            del tpl[:-5]
+        elif code not in mine:
             mine.append(code)
             del mine[:-6]
-        text = "🎨 Mening uslublarim (bu xabarni o'chirmang)\n" + "\n".join(mine)
+        text = "🎨 Mening uslublarim (bu xabarni o'chirmang)\n" + "\n".join(mine + tpl)
         try:
             if context.user_data.get("mine_msg"):
                 await context.bot.edit_message_text(text, chat_id=chat_id, message_id=context.user_data["mine_msg"])
@@ -1368,13 +1573,69 @@ def main():
         thumbs = [st.thumbnail.file_id for st in stickers if st.thumbnail]
         await study(context, chat_id, [st.file_id for st in stickers], thumbs if len(thumbs) == len(stickers) else None, stickers[0].emoji)
 
+    async def on_template(update, context):
+        """Usta bergan shablon fayli (.TGS yoki .json, «Fayl» qilib yuborilgan)."""
+        f, chat_id, ud = update.message.document, update.effective_chat.id, context.user_data
+        if (f.file_name or "").lower().endswith(".zip"):
+            if (f.file_size or 0) > 15_000_000:
+                await context.bot.send_message(chat_id, "📦 Zip juda katta (15 MB dan oshmasin).")
+                return
+            try:
+                raw = bytes(await (await context.bot.get_file(f.file_id, **KW)).download_as_bytearray(**KW))
+            except Exception:
+                log.exception("Zip yuklanmadi")
+                await context.bot.send_message(chat_id, "📦 Zipni yuklab ololmadim. Qayta yuboring.")
+                return
+            await on_ready_zip(context, chat_id, update.effective_user.id, raw)
+            return
+        if not (f.file_name or "").lower().endswith((".tgs", ".json")) or (f.file_size or 0) > 3_000_000:
+            await context.bot.send_message(chat_id, HELLO)
+            return
+        try:
+            raw = bytes(await (await context.bot.get_file(f.file_id, **KW)).download_as_bytearray(**KW))
+            await asyncio.to_thread(template_fill, raw, "Namuna", FONTS[0])
+        except TemplateError as e:
+            await context.bot.send_message(chat_id, f"📄 {e}")
+            return
+        except Exception:
+            log.exception("Shablonda xato")
+            await context.bot.send_message(chat_id, "Shablonni o'qiy olmadim 😕")
+            return
+        ud["tpl_new"] = f.file_id
+        pic = await asyncio.to_thread(catalog, "Namuna", [f"w{i}vffd23cffd23cffd23c2a1a66ffffff2070"[:36] for i in range(len(FONTS))], [f"{i + 1}-shrift" for i in range(len(FONTS))])
+        b = [B(f"{i + 1}-shrift", callback_data=f"tf:{i}") for i in range(len(FONTS))]
+        await context.bot.send_photo(chat_id, pic, caption="Shablon to'g'ri! 📄 Ismlar qaysi shriftda yozilsin? 👇", reply_markup=KB([b[:4], b[4:]]), **KW)
+
+    async def on_template_font(update, context):
+        q, ud = update.callback_query, context.user_data
+        await q.answer()
+        chat_id = q.message.chat_id
+        if not ud.get("tpl_new"):
+            await context.bot.send_message(chat_id, "Shablon faylini qayta yuboring 📄")
+            return
+        code = f"T{q.data[3:]}:{ud['tpl_new']}"
+        await save_style(context, chat_id, code)
+        ud.update(text=None, photo=None, clip=None, style=None, next=code)
+        await context.bot.send_message(chat_id, "Shablon saqlandi! ✅ Endi ismlarni birma-bir yozing ✍️")
+
+    async def on_template_pick(update, context):
+        q, ud = update.callback_query, context.user_data
+        await q.answer()
+        await my_styles(context, q.message.chat_id)
+        i = int(q.data[2:])
+        if i >= len(ud["tpl"]) or not ud.get("text"):
+            await context.bot.send_message(q.message.chat_id, HELLO)
+            return
+        ud["style"] = ud["next"] = ud["tpl"][i]
+        await context.bot.send_message(q.message.chat_id, f"«{ud['text']}» shablonda. Nima yasaymiz?", reply_markup=kind_kb("again"))
+
     async def on_sticker(update, context):
         await from_stickers(context, update.effective_chat.id, [update.message.sticker])
 
     async def show_styles(context, chat_id, text):
         mine = await my_styles(context, chat_id)
         pic = await asyncio.to_thread(catalog, text, list(range(len(STYLES))) + mine)
-        await context.bot.send_photo(chat_id, pic, caption=f"«{text}» uchun uslub tanlang 👇", reply_markup=style_kb(mine), **KW)
+        await context.bot.send_photo(chat_id, pic, caption=f"«{text}» uchun uslub tanlang 👇", reply_markup=style_kb(mine, context.user_data["tpl"]), **KW)
 
     async def on_text(update, context):
         chat_id, text = update.effective_chat.id, clean(update.message.text or "")
@@ -1420,6 +1681,9 @@ def main():
             await context.bot.send_message(chat_id, "Rasm juda katta. 10 MB dan kichigini yuboring.")
             return
         code = context.user_data.get("next")
+        if code and code.startswith("T"):
+            await context.bot.send_message(chat_id, "Shablonga faqat ism yoziladi ✍️ Rasm uchun avval /start bosing.")
+            return
         context.user_data.update(photo=f.file_id, text=None, clip=None, style=code)
         if code:
             await context.bot.send_message(chat_id, "Rasmni tanlangan uslubda yasayman. Nima bo'lsin?", reply_markup=kind_kb("new"))
@@ -1467,7 +1731,7 @@ def main():
         q, ud = update.callback_query, context.user_data
         await q.answer()
         if ud.get("text"):
-            await context.bot.send_message(q.message.chat_id, f"«{ud['text']}» uchun uslub tanlang 👇", reply_markup=style_kb(await my_styles(context, q.message.chat_id)))
+            await context.bot.send_message(q.message.chat_id, f"«{ud['text']}» uchun uslub tanlang 👇", reply_markup=style_kb(await my_styles(context, q.message.chat_id), ud["tpl"]))
         else:
             await context.bot.send_message(q.message.chat_id, HELLO)
 
@@ -1533,6 +1797,12 @@ def main():
                             await msg.edit_text(f"Yasayapman... ⏳ {i + 1}/{len(jobs)}: {STYLES[j]['name']}")
                         except Exception:
                             pass
+                    if str(j).startswith("T"):
+                        raw = bytes(await (await bot.get_file(j[3:], **KW)).download_as_bytearray(**KW))
+                        tgs = await asyncio.to_thread(template_fill, raw, text, FONTS[int(j[1])])
+                        pack = await put(bot, uid, "emoji" if kind == "e" else "stiker", "Emojilarim" if kind == "e" else "Stikerlarim",
+                                         [InputSticker(sticker=tgs, emoji_list=["🎨"], format=StickerFormat.ANIMATED)], kind == "e")
+                        continue
                     if clip:
                         vids, emo = await asyncio.to_thread(clip_video, raw, j, kind, sec), SHAPES[j][1]
                     elif photo:
@@ -1546,7 +1816,7 @@ def main():
             rows.append([B("✍️ Yangi yozuv", callback_data="new")])
             more = "\n\n✍️ Yana ism yozing yoki rasm yuboring, shu uslubda davom etaman. Boshqa uslub uchun /start." if ud.get("next") else ""
             if kind == "e":
-                parts = tiles_for(text) if text else 1
+                parts = tiles_for(text) if text and not str(style).startswith("T") else 1
                 note = f"\n\nYozuv {parts} ta bo'lakdan iborat. To'plam oxiridagi {parts} tasini ketma-ket bossangiz, so'z to'liq chiqadi." if parts > 1 and style != "all" else ""
                 if parts > 1 and style == "all":
                     note = f"\n\nHar bir uslub {parts} ta bo'lakdan iborat, ketma-ket bossangiz so'z to'liq chiqadi."
@@ -1558,6 +1828,8 @@ def main():
                     await bot.send_sticker(chat_id, st.file_id, **KW)
                 rows.insert(0, [B("🎟 Stikerlarimni ochish", url=f"https://t.me/addstickers/{pack}")])
                 await bot.send_message(chat_id, "Stiker tayyor! ✅" + more, reply_markup=KB(rows))
+        except TemplateError as e:
+            await bot.send_message(chat_id, f"📄 {e}")
         except ValueError as e:
             log.warning("Yasab bo'lmadi: %s", e)
             await bot.send_message(chat_id, NO_BG if clip else "Bu fayldan yasab bo'lmadi 😕 Boshqasini yuboring.")
@@ -1593,6 +1865,42 @@ def main():
             log.exception("RTZ emojida xato")
             await bot.send_message(chat_id, "Xatolik bo'ldi 😕 /rtz ni qayta bosing.")
 
+    async def on_ready_zip(context, chat_id, uid, raw):
+        """Tayyor animatsiyalar zipi: 100x100 lari Premium emoji, qolganlari stiker bo'ladi."""
+        bot = context.bot
+        try:
+            title, emo, emojis, stickers = ready_zip(raw)
+        except (ValueError, zipfile.BadZipFile) as e:
+            await bot.send_message(chat_id, f"📦 {e}" if isinstance(e, ValueError) else "📦 Bu zipni ocholmadim. Qayta yuklab, yuboring.")
+            return
+        await bot.send_message(chat_id, f"«{title}» to'plami tayyorlanyapti... ⏳")
+        tag, rows = f"{zlib.crc32(raw):08x}", []
+        try:
+            for blobs, kind, typ, word, link in ((emojis, "e", StickerType.CUSTOM_EMOJI, "💎 Emojilarni ochish", "addemoji"),
+                                                 (stickers, "s", StickerType.REGULAR, "🎟 Stikerni ochish", "addstickers")):
+                if not blobs:
+                    continue
+                pack = f"z{tag}{kind}_{uid}_by_{bot.username}"
+                try:
+                    have = len((await calm(lambda: bot.get_sticker_set(pack, **KW))).stickers)
+                except BadRequest:
+                    have = 0
+                for blob in blobs[have:]:
+                    it = InputSticker(sticker=blob, emoji_list=[emo], format=StickerFormat.VIDEO)
+                    if have:
+                        await calm(lambda: bot.add_sticker_to_set(user_id=uid, name=pack, sticker=it, **KW))
+                    else:
+                        await calm(lambda: bot.create_new_sticker_set(user_id=uid, name=pack, title=title, stickers=[it], sticker_type=typ, **KW))
+                    have += 1
+                if kind == "s":
+                    await bot.send_sticker(chat_id, (await bot.get_sticker_set(pack, **KW)).stickers[0].file_id, **KW)
+                rows.append([B(word, url=f"https://t.me/{link}/{pack}")])
+            note = f"\n\n💎 Premium emoji {len(emojis)} ta. Bitta yozuvning bo'laklari bo'lsa, tartib bilan ketma-ket bosing." if len(emojis) > 1 else ""
+            await bot.send_message(chat_id, f"«{title}» tayyor! ✅" + note, reply_markup=KB(rows))
+        except Exception:
+            log.exception("Zipdan to'plam yasashda xato")
+            await bot.send_message(chat_id, "Xatolik bo'ldi 😕 Zipni qayta yuboring, qolgan joyidan davom etadi.")
+
     async def setup(app):
         try:
             await app.bot.set_my_commands([BotCommand("start", "Yangi yozuv yasash"), BotCommand("rtz", "RTZ emojilari")])
@@ -1614,6 +1922,9 @@ def main():
     app.add_handler(CallbackQueryHandler(on_again, pattern=r"^again$"))
     app.add_handler(CallbackQueryHandler(on_new, pattern=r"^new$"))
     app.add_handler(MessageHandler(filters.VIDEO | filters.VIDEO_NOTE | filters.ANIMATION | filters.Document.VIDEO, on_video))
+    app.add_handler(CallbackQueryHandler(on_template_font, pattern=r"^tf:[0-7]$"))
+    app.add_handler(CallbackQueryHandler(on_template_pick, pattern=r"^t:\d$"))
+    app.add_handler(MessageHandler(filters.Document.ALL & ~filters.Document.IMAGE & ~filters.Document.VIDEO, on_template, block=False))
     app.add_handler(MessageHandler(filters.Sticker.ALL, on_sticker, block=False))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, on_photo))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_text, block=False))
