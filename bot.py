@@ -1590,6 +1590,37 @@ def make_videos(scene, tiles):
         return [encode(p, w, h, 63_000 if tiles else 250_000) for p in paths]
 
 
+def sign(blob, style):
+    """Tayyor stiker ichiga uslub kodini yozadi: keyin o'sha stiker yuborilsa, uslub aynan tiklanadi."""
+    mark = f"SB1:{style};"
+    try:
+        if blob[:2] == b"\x1f\x8b":
+            d = json.loads(gzip.decompress(blob))
+            d["nm"] = mark
+            out = gzip.compress(json.dumps(d, separators=(",", ":"), ensure_ascii=False).encode(), 9)
+            return out if len(out) <= 64 * 1024 else blob
+        with tempfile.TemporaryDirectory() as t:
+            a, c = os.path.join(t, "a.webm"), os.path.join(t, "b.webm")
+            with open(a, "wb") as f:
+                f.write(blob)
+            subprocess.run([ffmpeg_path(), "-y", "-v", "error", "-i", a, "-map", "0", "-c", "copy", "-metadata", f"title={mark}", c], check=True, capture_output=True, timeout=120)
+            with open(c, "rb") as f:
+                return f.read()
+    except Exception:
+        log.exception("Uslub belgisi yozilmadi")
+        return blob
+
+
+def signed_style(raw):
+    """Botning o'zi yasagan stiker bo'lsa, uslubi. Aks holda None."""
+    try:
+        m = re.search(rb"SB1:(\d{1,2}|[fwjnm][0-7][vrg][0-9a-f]{30}[0-9][01](?:[0-8](?:[0-9a-z]{24})?)?);", gzip.decompress(raw) if raw[:2] == b"\x1f\x8b" else raw)
+    except Exception:
+        return None
+    s = m and m.group(1).decode()
+    return s if s and (not s.isdigit() or int(s) < len(STYLES)) else None
+
+
 def lettering_videos(text, style, kind):
     if kind == "e":
         k = tiles_for(text)
@@ -1686,6 +1717,10 @@ def main():
     from telegram.ext import Application, CallbackQueryHandler, CommandHandler, MessageHandler, filters
 
     lock = asyncio.Lock()
+    PACKS = {"e": ("emoji", "Emojilarim", 200, StickerType.CUSTOM_EMOJI), "s": ("stiker", "Stikerlarim", 120, StickerType.REGULAR)}
+
+    class PackFull(Exception):
+        pass
 
     def style_kb(mine, tpl=()):
         b = [B(f"{i + 1} {s['emo']}", callback_data=f"s:{i}") for i, s in enumerate(STYLES)]
@@ -1697,7 +1732,7 @@ def main():
         return KB([[B("💎 Premium emoji", callback_data="k:e"), B("🎟 Stiker", callback_data="k:s")], [B("⬅️ Orqaga", callback_data=back)]])
 
     async def start(update, context):
-        for k in ("text", "photo", "clip", "style", "next"):
+        for k in ("text", "photo", "clip", "style", "next", "title_for"):
             context.user_data.pop(k, None)
         await context.bot.send_message(update.effective_chat.id, HELLO, reply_markup=KB([[B("🎨 O'zim uslub yarataman", callback_data="u:new")]]))
 
@@ -1776,6 +1811,16 @@ def main():
             return [bytes(await (await context.bot.get_file(i, **KW)).download_as_bytearray(**KW)) for i in ids]
         try:
             raw = await load(file_ids)
+            own = signed_style(raw[0])
+            if own:                                          # botning o'z stikeri: uslub aynan o'sha
+                ud = context.user_data
+                ud["next"] = ud["style"] = own
+                name = style_of(own)["name"]
+                if ud.get("text"):
+                    await context.bot.send_message(chat_id, f"Bu o'zim yasagan stiker ({name}) ✅ «{ud['text']}» ni aynan shu uslubda yasayman. Nima bo'lsin?", reply_markup=kind_kb("again"))
+                else:
+                    await context.bot.send_message(chat_id, f"Bu o'zim yasagan stiker ({name}) ✅ Endi ism yozing ✍️ Aynan shu ko'rinish va animatsiyada yasayman.")
+                return
             async with lock:
                 try:
                     code = await asyncio.to_thread(learn, raw)
@@ -1908,6 +1953,11 @@ def main():
         if rep and rep.sticker and good_word(text):          # stikerga javoban so'z yozilsa
             await from_stickers(context, chat_id, [rep.sticker], good_word(text))
             return
+        kind = context.user_data.pop("title_for", None)
+        if kind:                                             # yangi to'plamning nomi
+            title = " ".join((update.message.text or "").split())[:60]
+            await make(context, chat_id, update.effective_user.id, kind, {"pack": None, "title": title})
+            return
         bad = bad_chars(text)
         if bad or not text.strip(" .,-'\""):
             await context.bot.send_message(chat_id, "Faqat harf, raqam va oddiy belgilar bo'lsin (emojisiz) ✍️")
@@ -1966,6 +2016,7 @@ def main():
         q, ud = update.callback_query, context.user_data
         await q.answer()
         chat_id = q.message.chat_id
+        ud.pop("title_for", None)
         what, val = q.data.split(":")
         if not (ud.get({"s": "text", "z": "text", "m": "photo", "v": "clip"}[what]) or what == "z" and ud.get("photo")):
             await context.bot.send_message(chat_id, HELLO)
@@ -2002,40 +2053,87 @@ def main():
                 await asyncio.sleep(float(e.retry_after) + 1)
         return await call()
 
-    async def put(bot, uid, prefix, title, items, emoji):
-        """Shaxsiy to'plamga qo'shadi. To'lgan bo'lsa, keyingisini ochadi. To'plam nomini qaytaradi."""
-        extra = dict(sticker_type=StickerType.CUSTOM_EMOJI) if emoji else {}
-        room = 200 if emoji else 120
-        for n in range(1, 60):
-            pack = f"{prefix}{n}_{uid}_by_{bot.username}"
+    async def my_packs(bot, uid, kind):
+        """Foydalanuvchining to'plamlari: [(tartib raqami, nomi, nechta)]."""
+        prefix, out, miss, n = PACKS[kind][0], [], 0, 0
+        while miss < 3 and n < 60:
+            n += 1
             try:
-                have = len((await calm(lambda: bot.get_sticker_set(pack, **KW))).stickers)
+                s = await calm(lambda: bot.get_sticker_set(f"{prefix}{n}_{uid}_by_{bot.username}", **KW))
+                out.append((n, s.title, len(s.stickers)))
+                miss = 0
             except BadRequest:
-                have = 0
-            if have + len(items) <= room:
-                break
+                miss += 1
+        return out
+
+    async def put(bot, uid, kind, items, target):
+        """Tanlangan to'plamga qo'shadi yoki yangisini ochadi. target: {"pack": nomi yoki None, "title": sarlavha}."""
+        prefix, title, room, typ = PACKS[kind]
+        pack, have = target.get("pack"), 0
+        if pack:
+            have = len((await calm(lambda: bot.get_sticker_set(pack, **KW))).stickers)
+            if have + len(items) > room:
+                raise PackFull
         for it in items:
-            if have:
+            if pack:
                 await calm(lambda: bot.add_sticker_to_set(user_id=uid, name=pack, sticker=it, **KW))
-            else:
-                await calm(lambda: bot.create_new_sticker_set(user_id=uid, name=pack, title=f"{title} {n}", stickers=[it], **extra, **KW))
-            have += 1
+                continue
+            first = max([p[0] for p in await my_packs(bot, uid, kind)], default=0) + 1
+            for n in range(first, first + 15):
+                name = f"{prefix}{n}_{uid}_by_{bot.username}"
+                try:
+                    await calm(lambda: bot.create_new_sticker_set(user_id=uid, name=name, title=target.get("title") or f"{title} {n}", stickers=[it], sticker_type=typ, **KW))
+                    pack = target["pack"] = name
+                    break
+                except BadRequest as e:                      # o'chirilgan to'plamning nomi band bo'lib qolishi mumkin
+                    if "occupied" not in str(e).lower() or n == first + 14:
+                        raise
         return pack
 
-    async def on_make(update, context):
+    async def on_kind(update, context):
+        """Stiker yoki emoji tanlandi: qaysi to'plamga?"""
         q, ud, bot = update.callback_query, context.user_data, context.bot
-        chat_id, uid, kind = q.message.chat_id, q.from_user.id, q.data[2]
-        text, photo, style = ud.get("text"), ud.get("photo"), ud.get("style")
-        clip, sec = ud.get("clip"), ud.get("clip_sec")
-        if style is None or not (text or photo or clip):
-            await q.answer()
+        await q.answer()
+        chat_id, kind = q.message.chat_id, q.data[2]
+        ud.pop("title_for", None)
+        if ud.get("style") is None or not (ud.get("text") or ud.get("photo") or ud.get("clip")):
             await bot.send_message(chat_id, HELLO)
             return
+        packs = await my_packs(bot, q.from_user.id, kind)
+        last = ud.get("last_" + kind)
+        packs.sort(key=lambda p: (p[0] != last, -p[0]))      # oxirgi ishlatilgani tepada
+        rows = [[B(f"➕ {t[:28]} ({c} ta)", callback_data=f"d:{kind}:{n}")] for n, t, c in packs if c < PACKS[kind][2]][:8]
+        rows.append([B("🆕 Yangi to'plam ochish", callback_data=f"d:{kind}:new")])
+        word = "emoji" if kind == "e" else "stiker"
+        await bot.send_message(chat_id, f"Bu {word}ni qayerga qo'shay? 👇" if packs else f"Hali {word} to'plamingiz yo'q, yangisini ochamiz 👇", reply_markup=KB(rows))
+
+    async def on_target(update, context):
+        q, ud, bot = update.callback_query, context.user_data, context.bot
+        chat_id, (_, kind, where) = q.message.chat_id, q.data.split(":")
+        if where == "new" and not ud.get("busy"):
+            await q.answer()
+            ud["title_for"] = kind
+            await bot.send_message(chat_id, "Yangi to'plamga nom yozing ✍️ Masalan: Oilam", reply_markup=KB([[B("Nomsiz davom etish", callback_data=f"d:{kind}:auto")]]))
+            return
+        ud.pop("title_for", None)
         if ud.get("busy"):
             await q.answer("Oldingisi tayyorlanyapti, biroz kuting ⏳", show_alert=True)
             return
-        ud["busy"] = True
         await q.answer()
+        target = {"pack": None if where in ("new", "auto") else f"{PACKS[kind][0]}{where}_{q.from_user.id}_by_{bot.username}"}
+        await make(context, chat_id, q.from_user.id, kind, target)
+
+    async def make(context, chat_id, uid, kind, target):
+        ud, bot = context.user_data, context.bot
+        text, photo, style = ud.get("text"), ud.get("photo"), ud.get("style")
+        clip, sec = ud.get("clip"), ud.get("clip_sec")
+        if style is None or not (text or photo or clip):
+            await bot.send_message(chat_id, HELLO)
+            return
+        if ud.get("busy"):
+            await bot.send_message(chat_id, "Oldingisi tayyorlanyapti, biroz kuting ⏳")
+            return
+        ud["busy"] = True
         msg = None
         try:
             msg = await bot.send_message(chat_id, "Navbatga qo'yildi... ⏳" if lock.locked() else "Yasayapman... ⏳ 5–10 daqiqa kuting." if style == "all" else "Yasayapman... ⏳ 2–4 daqiqa kuting." if clip else "Yasayapman... ⏳ 1–2 daqiqa kuting.")
@@ -2054,8 +2152,7 @@ def main():
                     if str(j).startswith("T"):
                         raw = bytes(await (await bot.get_file(j[3:], **KW)).download_as_bytearray(**KW))
                         tgs = await asyncio.to_thread(template_fill, raw, text, FONTS[int(j[1])])
-                        pack = await put(bot, uid, "emoji" if kind == "e" else "stiker", "Emojilarim" if kind == "e" else "Stikerlarim",
-                                         [InputSticker(sticker=tgs, emoji_list=["🎨"], format=StickerFormat.ANIMATED)], kind == "e")
+                        pack = await put(bot, uid, kind, [InputSticker(sticker=tgs, emoji_list=["🎨"], format=StickerFormat.ANIMATED)], target)
                         continue
                     fmt = StickerFormat.VIDEO
                     if text and style_of(j).get("vec"):
@@ -2068,8 +2165,11 @@ def main():
                     else:
                         vids, emo = await asyncio.to_thread(lettering_videos, text, j, kind), style_of(j)["emo"]
                     parts = len(vids)
+                    if text or photo and not isinstance(j, int):
+                        vids = [await asyncio.to_thread(sign, v, j) for v in vids]
                     items = [InputSticker(sticker=v, emoji_list=[emo], format=fmt) for v in vids]
-                    pack = await put(bot, uid, "emoji" if kind == "e" else "stiker", "Emojilarim" if kind == "e" else "Stikerlarim", items, kind == "e")
+                    pack = await put(bot, uid, kind, items, target)
+            ud["last_" + kind] = int(re.match(r"[a-z]+(\d+)_", pack).group(1))
             rows = [[B("🎨 Boshqa uslub", callback_data="again")]] if text else []
             rows.append([B("✍️ Yangi yozuv", callback_data="new")])
             more = "\n\n✍️ Yana ism yozing yoki rasm yuboring, shu uslubda davom etaman. Boshqa uslub uchun /start." if ud.get("next") else ""
@@ -2085,6 +2185,8 @@ def main():
                     await bot.send_sticker(chat_id, st.file_id, **KW)
                 rows.insert(0, [B("🎟 Stikerlarimni ochish", url=f"https://t.me/addstickers/{pack}")])
                 await bot.send_message(chat_id, "Stiker tayyor! ✅" + more, reply_markup=KB(rows))
+        except PackFull:
+            await bot.send_message(chat_id, "Bu to'plam to'lib qoldi 📦 Boshqasini tanlang yoki yangisini oching 👇", reply_markup=kind_kb("new"))
         except TemplateError as e:
             await bot.send_message(chat_id, f"📄 {e}")
         except ValueError as e:
@@ -2177,7 +2279,8 @@ def main():
     app.add_handler(CallbackQueryHandler(on_learn, pattern=r"^learn$", block=False))
     app.add_handler(CallbackQueryHandler(on_move, pattern=r"^p:", block=False))
     app.add_handler(CallbackQueryHandler(on_accept, pattern=r"^a:"))
-    app.add_handler(CallbackQueryHandler(on_make, pattern=r"^k:[es]$", block=False))
+    app.add_handler(CallbackQueryHandler(on_kind, pattern=r"^k:[es]$", block=False))
+    app.add_handler(CallbackQueryHandler(on_target, pattern=r"^d:[es]:(\d{1,2}|new|auto)$", block=False))
     app.add_handler(CallbackQueryHandler(on_again, pattern=r"^again$"))
     app.add_handler(CallbackQueryHandler(on_new, pattern=r"^new$"))
     app.add_handler(MessageHandler(filters.VIDEO | filters.VIDEO_NOTE | filters.ANIMATION | filters.Document.VIDEO, on_video))
