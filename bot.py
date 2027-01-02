@@ -1107,7 +1107,7 @@ def vector_look(style, kind):
     return face, mix(f[0], "#ffffff", .55), mix(f[-1], "#000000", .45), (mix(s["ex"], "#ffffff", .18), s["ex"]), line, s.get("edge") if s.get("edge") != line else None
 
 
-def vector_text(text, style, kind):
+def vector_text(text, style, kind, show=None):
     """Istalgan so'z: tiniq 3D emoji bo'laklari yoki bitta stiker (.TGS)."""
     s, look = style_of(style), vector_look(style, kind)
     text, fname = text.upper() if s.get("vec") or s.get("move") == "fly" else text, s["font"]
@@ -1143,10 +1143,14 @@ def vector_text(text, style, kind):
                    _key(wave, [x, y, 0]), _key(wave + 9, [x, y - cap * .14, 0]), _key(wave + 18, [x, y, 0]), _end([x, y, 0])]
             sc = [_hold(0, [100, 100, 100]), _hold(8, [55, 55, 100]), _key(t, [55, 55, 100]), _key(t + 14, [108, 108, 100]), _key(t + 22, [100, 100, 100]), _end([100, 100, 100])]
             op = [_key(0, [100], _one(_ease)), _hold(7, [0]), _key(t, [0], _one(_ease)), _hold(t + 6, [100]), _end([100])]
-            let.append((_layer(ch, shp[:3], pos, sc, op), x - cap * 1.1, x + cap * 1.1))
-            under.append((_layer(ch, shp[3:], pos, sc, op), x - cap * 1.1, x + cap * 1.1))    # chegaralar qo'shni harfni yopmasin
+            rot, lo, hi = None, 0, 0
+            if show:
+                pos, sc, op, rot, dx = letter_show(x, y, len(let) / max(1, n - 1), cap, H, show, r.uniform(-1, 1))
+                lo, hi = min(dx), max(dx)
+            let.append((_layer(ch, shp[:3], pos, sc, op, rot), x + lo - cap * 1.1, x + hi + cap * 1.1))
+            under.append((_layer(ch, shp[3:], pos, sc, op, rot), x + lo - cap * 1.1, x + hi + cap * 1.1))    # chegaralar qo'shni harfni yopmasin
             if len(let) % 3 == 1:
-                stars.append((spark_layer(x + r.uniform(-.3, .3) * cap, y - r.uniform(.1, .5) * cap, r.randint(92, 140), 60), x - 100, x + 100))
+                stars.append((spark_layer(x + r.uniform(-.3, .3) * cap, y - r.uniform(.1, .5) * cap, r.randint(132, 148) if show else r.randint(92, 140), 60), x - 100, x + 100))
     layers = stars + let + under
     if kind == "e":
         return [tgs_pack(layers, 512 * i) for i in range(tiles)]
@@ -1302,10 +1306,10 @@ def wheel(cols, size=160):
 class Still:
     """Rasm: emoji yoki stiker uchun, tanlangan effekti bilan."""
 
-    def __init__(self, im, size, move):
+    def __init__(self, im, size, move, room=1):
         self.W = self.H = S = size
         self.m = move
-        q = int(size * MOVES_E[move][2])
+        q = int(size * min(room, MOVES_E[move][2]))
         self.im = crisp(im, q, q)
         e, r = (S - q) / 2, random.Random(7)
         lay = self.lay = Lettering.__new__(Lettering)
@@ -1423,20 +1427,20 @@ class Still:
         return out
 
 
-def picture_emoji(raw, n, cut, move):
+def picture_emoji(raw, n, cut, move, show=None):
     """n x n bo'lak emoji. Tinch bo'lsa yo'qotishsiz PNG, aks holda video. (bo'laklar, video-mi)."""
     im = shaped(raw, cut) or shaped(raw, "f" if 1 < n < STICKER else "o")
     if n == STICKER:
-        if move:
-            s = Still(im, 512, move)
-            return make_videos(s, 0), True
+        if move or show:
+            s = Still(im, 512, move, .93 if show else 1)
+            return make_videos(Show(s, *show) if show else s, 0), True
         p, b = crisp(im, 512, 512), io.BytesIO()
         p.save(b, "WEBP", lossless=True)
         if b.tell() > 500_000:
             b = io.BytesIO()
             p.save(b, "WEBP", quality=94, method=6)
         return [b.getvalue()], False
-    if move == 0:
+    if move == 0 and not show:
         big = crisp(im, 100 * n, 100 * n)
         out = []
         for y in range(n):
@@ -1448,12 +1452,14 @@ def picture_emoji(raw, n, cut, move):
                 t.save(b, "PNG", optimize=True)
                 out.append(b.getvalue())
         return out, False
-    s = Still(im, 100 * n if n > 1 else 200, move)
+    s = Still(im, 100 * n if n > 1 else 200, move, .93 if show else 1)
+    s = Show(s, *show) if show else s
+    total = getattr(s, "n", N)
     with tempfile.TemporaryDirectory() as d:
         paths = [os.path.join(d, f"{i}.raw") for i in range(n * n)]
         files = [open(p, "wb") for p in paths]
-        for i in range(N):
-            f = s.frame(i / N)
+        for i in range(total):
+            f = s.frame(i / total)
             if n == 1:
                 f = f.resize((100, 100), Image.LANCZOS)
             for k, h in enumerate(files):
@@ -1926,8 +1932,10 @@ def ffmpeg_path():
 
 def encode(src, w, h, limit, rates=None, crfs=(26, 36, 46, 56, 63)):
     out = src + ".webm"
-    blob = b""
+    blob, need = b"", 0
     for crf, rate in [(30, f"{k}k") for k in rates] if rates else [(c, "0") for c in crfs]:
+        if not rates and crf < need and crf != crfs[-1]:     # foydasiz urinishlarni tashlab o'tamiz
+            continue
         subprocess.run([ffmpeg_path(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgba", "-s", f"{w}x{h}", "-r", str(FPS),
                         "-i", src, "-an", "-c:v", "libvpx-vp9", "-pix_fmt", "yuva420p", "-crf", str(crf), "-b:v", rate,
                         "-deadline", "good", "-cpu-used", "5", "-threads", "1", "-auto-alt-ref", "0", out],
@@ -1936,6 +1944,7 @@ def encode(src, w, h, limit, rates=None, crfs=(26, 36, 46, 56, 63)):
             blob = f.read()
         if len(blob) <= limit:
             break
+        need = crf + 7 * math.log2(len(blob) / limit)
     return blob
 
 
@@ -1965,7 +1974,7 @@ def make_videos(scene, tiles):
         for f in files:
             f.close()
         w, h = (100, 100) if tiles else (scene.W, scene.H)
-        return [encode(p, w, h, 63_000 if tiles else 250_000, crfs=(16, 26, 36, 46, 56, 63)) for p in paths]
+        return [encode(p, w, h, 63_000 if tiles else 250_000, crfs=(26, 32, 38, 44, 50, 56, 63) if isinstance(scene, Show) and not tiles else (16, 26, 36, 46, 56, 63)) for p in paths]
 
 
 def sign(blob, style):
@@ -1999,11 +2008,15 @@ def signed_style(raw):
     return s if s and (not s.isdigit() or int(s) < len(STYLES)) else None
 
 
-def lettering_videos(text, style, kind):
+def lettering_videos(text, style, kind, show=None):
+    wrap = (lambda s: Show(s, *show)) if show else (lambda s: s)
+    if show:
+        text = text.upper() if style_of(style).get("move") == "fly" else text
+        style = steady(style)
     if kind == "e":
         k = tiles_for(text)
-        return make_videos(Lettering(text, style, 200 * k, 200, [text]), k)
-    return make_videos(Lettering(text, style, 512), 0)
+        return make_videos(wrap(Lettering(text, style, 200 * k, 200, [text])), k)
+    return make_videos(wrap(Lettering(text, style, 512)), 0)
 
 
 def catalog(text, styles=None, names=None):
@@ -2034,6 +2047,457 @@ def catalog(text, styles=None, names=None):
     b = io.BytesIO()
     im.save(b, "JPEG", quality=90)
     return b.getvalue()
+
+
+# ================================================================ paydo bo'lish va ketish
+# Yangilarini faqat oxiriga qo'shing: tartib raqami tugmalarda turadi
+INS = [("⏹ Oddiy", "none"), ("🪂 Tepadan", "drop"), ("🚀 Pastdan otilib", "rocket"), ("➡️ Chapdan", "left"), ("⬅️ O'ngdan", "right"), ("🔍 Kattalashib", "pop"),
+       ("🌀 Girdobdan", "spin"), ("🎴 Burilib", "flip"), ("✨ Yulduz changidan", "dust"), ("🧩 Bo'laklardan", "pieces"), ("🪄 Sehrli chiziq", "wand"), ("⭕ Doiradan", "iris"),
+       ("🌊 To'lqindan", "wavy"), ("⚡ Chaqnab", "flash"), ("🍮 Jele", "jelly"), ("📺 Glitch", "glitch")]
+OUTS = [("⏹ Oddiy", "none"), ("🚀 Raketa", "rocket"), ("🕳 Pastga tushib", "drop"), ("➡️ O'ngga", "right"), ("⬅️ Chapga", "left"), ("🔎 Kichrayib", "pop"),
+        ("🌀 Girdobga", "spin"), ("🎴 Burilib", "flip"), ("💨 Changga aylanib", "dust"), ("💥 Portlab", "pieces"), ("🪄 Sehrli chiziq", "wand"), ("⭕ Doiraga", "iris"),
+        ("🔥 Yonib", "burn"), ("🌫 Tutun bo'lib", "smoke"), ("🎈 Shardek uchib", "balloon"), ("📺 Ekran o'chib", "tv")]
+GOLD = ("#ffffff", "#ffe27a", "#ffc53a")
+
+
+def _back(v, s=1.9):
+    return 1 + (s + 1) * (v - 1) ** 3 + s * (v - 1) ** 2
+
+
+def _spring(v):
+    return 1 - math.exp(-5.5 * v) * math.cos(10.5 * v) * (1 - v)
+
+
+def _bounce(v):
+    for a, b, c in ((1 / 2.75, 0, 0), (2 / 2.75, 1.5, .75), (2.5 / 2.75, 2.25, .9375), (9, 2.625, .984375)):
+        if v < a:
+            return 7.5625 * (v - b / 2.75) ** 2 + c
+
+
+class Show:
+    """Istalgan sahnaga paydo bo'lish va ketish qo'shadi. Birinchi kadr to'liq rasm: to'plamda ham shu ko'rinadi."""
+
+    def __init__(self, scene, a, b):
+        self.s, self.W, self.H, self.n = scene, scene.W, scene.H, 84
+        self.a, self.b = INS[a][1], OUTS[b][1]
+        self.r = random.Random(11)
+        self.u = min(self.W, self.H)
+        self.maps = {}
+
+    def frame(self, t):
+        sec, im = t * self.n / FPS, self.s.frame(t)
+        o = .7 if self.b != "none" else .15
+        e = .9 if self.a != "none" else .15
+        s = .75
+        if sec < s:
+            return im
+        if sec < s + o:
+            return self.fx(im, self.b, 1 - (sec - s) / o, True)
+        if sec < s + o + .1:
+            return Image.new("RGBA", im.size)
+        v = (sec - s - o - .1) / e
+        return im if v >= 1 else self.fx(im, self.a, max(.02, v), False)
+
+    def _map(self, kind):
+        """0-255 xarita: qaysi joy oldin ko'rinadi."""
+        if kind not in self.maps:
+            W, H, r = self.W, self.H, random.Random(3)
+            w, h = max(2, W * 40 // self.u), max(2, H * 40 // self.u)
+            m = Image.new("L", (w, h))
+            for y in range(h):
+                for x in range(w):
+                    g = (1 - y / h) if kind == "burn" else x / w
+                    m.putpixel((x, y), int(255 * (.72 * g + .28 * r.random())))
+            if kind == "burn":
+                m = m.filter(ImageFilter.GaussianBlur(1.1))
+            self.maps[kind] = (m, m.resize((W, H), Image.BICUBIC))
+        return self.maps[kind]
+
+    @staticmethod
+    def _fade(im, k):
+        if k < 1:
+            im.putalpha(im.getchannel("A").point(lambda v: int(v * max(0, k))))
+        return im
+
+    def _masked(self, im, mask):
+        im = im.copy()
+        im.putalpha(ImageChops.multiply(im.getchannel("A"), mask))
+        return im
+
+    def _put(self, im, x=0.0, y=0.0, kx=1.0, ky=1.0, rot=0.0, op=1.0, foot=False):
+        """Butun rasmni suradi, cho'zadi, buradi. foot: pastki cheti joyida qoladi."""
+        W, H = self.W, self.H
+        out = Image.new("RGBA", (W, H))
+        if kx < .015 or ky < .015:
+            return out
+        if kx != 1 or ky != 1:
+            im = im.resize((max(1, int(W * kx)), max(1, int(H * ky))), Image.BICUBIC)
+        stamp(out, im, W / 2 + x, (H - H * ky / 2 if foot else H / 2) + y, rot, op)
+        return out
+
+    def _stars(self, out, v, n=9, where=None):
+        for i in range(n):
+            r = random.Random(i * 7 + 1)
+            q = (v * 1.5 + r.random()) % 1
+            x, y = where(r, q) if where else (self.W * r.uniform(.08, .92), self.H * r.uniform(.08, .92))
+            stamp(out, sprite("star", self.u * r.uniform(.1, .2) * math.sin(math.pi * q), GOLD[i % 3]), x, y, 70 * q)
+
+    def fx(self, im, kind, v, out):
+        W, H, u, w = self.W, self.H, self.u, 1 - v
+        f = (1 - w) if not out else 1 - w * w                # ketishda sekin boshlanib tezlashadi
+        if kind == "none":
+            return self._fade(im.copy(), v)
+        if kind == "drop":
+            if out:
+                return self._put(im, y=H * 1.1 * w * w - H * .12 * math.sin(math.pi * min(1, w * 2.2)) * (w < .46), rot=-24 * w * w)
+            b = _bounce(v)
+            sq = .16 * max(0, 1 - abs(v - .4) * 12)
+            return self._put(im, y=-H * 1.05 * (1 - b), kx=1 + sq, ky=1 - sq, foot=sq > 0)
+        if kind == "rocket":
+            if out:
+                if w < .25:
+                    q = math.sin(math.pi * w / .5)
+                    return self._put(im, kx=1 + .1 * q, ky=1 - .16 * q, foot=True)
+                q = (w - .25) / .75
+                k, y = 1 + .25 * q, -H * 1.25 * q * q
+                pic = self._put(im, y=y, kx=1 - .12 * q, ky=k)
+            else:
+                q, y = 1 - v, H * 1.1 * (1 - _back(v, 2.4))
+                k = 1 + .2 * q
+                pic = self._put(im, y=y, kx=1 - .1 * q, ky=k)
+            res, r = Image.new("RGBA", (W, H)), random.Random(int(v * 40))
+            if out or v < .5:
+                for i in range(max(3, 3 * W // H)):
+                    c = (i + .5) / max(3, 3 * W // H)
+                    stamp(res, sprite("flame", u * r.uniform(.24, .34)).transpose(Image.FLIP_TOP_BOTTOM), W * (.3 + .4 * c if W == H else c), H * 1.03 + y + u * r.uniform(-.02, .08))
+            res.alpha_composite(pic)
+            return res
+        if kind in ("left", "right"):
+            d = -1 if kind == "left" else 1
+            L = min(W, H * 2.5) * 1.1
+            res = Image.new("RGBA", (W, H))
+            for g, op in ((.16, .16), (.08, .3), (0, 1)):      # orqasida iz
+                z = (1 - _back(max(0, v - g), 1.6)) if not out else max(0, w - g * .7) ** 2 * 1.1
+                if g and abs(z) < .03:
+                    continue
+                res.alpha_composite(self._put(im, x=d * L * z, rot=(-d * 9 * z if W == H else 0), op=op if W == H or not out else op * min(1, v * 3)))
+            return res if not W > H else self._fade(res, min(1, v * 4))
+        if kind == "pop":
+            if out:
+                k = 1 + .14 * math.sin(math.pi * w / .6) if w < .3 else 1.14 * (1 - ((w - .3) / .7) ** 2)
+                res = self._put(im, kx=k, ky=k)
+            else:
+                k = max(.02, _spring(v))
+                k = min(1.14, k)
+                res = self._put(im, kx=k, ky=k)
+            return res
+        if kind == "spin":
+            k = _back(v, 1.2) if not out else 1 - w ** 1.6
+            res = self._put(im, kx=k, ky=k, rot=(560 if W == H else 200) * (1 - f) * (1 if out else -1), op=min(1, v * 2.5))
+            return res
+        if kind == "flip":
+            a = (1 - (1 - w) ** 2 if out else w * w) * math.pi * 1.5
+            k = .55 + .45 * (1 - w)
+            return self._put(im, kx=max(.03, abs(math.cos(a))) * k, ky=k, op=min(1, v * 4))
+        if kind == "dust":
+            m, big = self._map("dust")
+            edge = v * 1.35 * 255                              # o'ngdan boshlab sochiladi, chapdan yig'iladi
+            res = self._masked(im, big.point(lambda p: 255 if p < edge - 60 else 0))
+            cw, ch = W / m.width, H / m.height
+            small = im.resize((m.width, m.height), Image.BILINEAR)
+            px, mp = small.load(), m.load()
+            d, r = ImageDraw.Draw(res, "RGBA"), random.Random(5)
+            for y in range(m.height):
+                for x in range(m.width):
+                    a, b = r.random(), r.random()
+                    q = (mp[x, y] - edge + 60) / 90
+                    c = px[x, y]
+                    if not 0 <= q < 1 or c[3] < 60:
+                        continue
+                    X, Y = (x + .5) * cw + u * .34 * q * (.35 + a), (y + .5) * ch - u * .3 * q * q * (.2 + b) + u * .05 * math.sin(9 * q + 6 * a)
+                    z = cw * .62 * (1 - q * .75)
+                    c = (255, 232, 140) if a > .86 else c[:3]
+                    d.ellipse((X - z, Y - z, X + z, Y + z), fill=c + (int(255 * (1 - q * q)),))
+            self._stars(res, v, 5, lambda r, q: (W * min(.95, max(.05, v + r.uniform(-.1, .2))), H * r.uniform(.1, .9)))
+            return res
+        if kind == "pieces":
+            res, r = Image.new("RGBA", (W, H)), random.Random(4)
+            g = max(8, math.ceil(u / 6))
+            cells = [(x, y) for y in range(0, H, g) for x in range(0, W, g)]
+            for x, y in cells:
+                a, b, c = r.random(), r.uniform(-1, 1), r.random()
+                p = im.crop((x, y, min(W, x + g), min(H, y + g)))
+                if not p.getbbox():
+                    continue
+                cx, cy = x + g / 2, y + g / 2
+                if out:
+                    q = w
+                    dx, dy = (cx - W / 2) * (1.9 * q if W == H else .4 * q) * (.5 + a) + b * u * .45 * q, (cy - H / 2) * 1.6 * q * (.5 + c) - u * .28 * q + u * 1.0 * q * q
+                    k, rot, op = 1 - .45 * q, 260 * b * q, min(1, v * 2.2)
+                else:
+                    q = min(1, max(0, (v * 1.5 - a * .5)))
+                    q = (1 - q) ** 2.4
+                    an = a * math.tau
+                    dx, dy = math.cos(an) * u * .8 * q, math.sin(an) * u * .8 * q
+                    k, rot, op = 1 - .4 * q, 220 * b * q, min(1, (1 - q) * 1.6)
+                if q > .004:
+                    if k < .99:
+                        p = p.resize((max(1, int(p.width * k)), max(1, int(p.height * k))), Image.BILINEAR)
+                    stamp(res, p, x + min(g, W - x) / 2 + dx, y + min(g, H - y) / 2 + dy, rot, op)
+                else:
+                    res.paste(p, (x, y))
+            if out and w < .3:
+                a = Image.new("L", (W, H))
+                R = u * (.15 + 1.5 * w)
+                ImageDraw.Draw(a).ellipse((W / 2 - R, H / 2 - R, W / 2 + R, H / 2 + R), fill=int(235 * (1 - w / .3)))
+                fl = Image.new("RGBA", (W, H), (255, 236, 150, 0))
+                fl.putalpha(a.filter(ImageFilter.GaussianBlur(u * .05)))
+                res.alpha_composite(fl)
+            return res
+        if kind == "wand":
+            x = (v if not out else w) * (W + u * .3) - u * .15
+            m = Image.new("L", (W, H))
+            sl = u * .14
+            left = not out
+            d = ImageDraw.Draw(m)
+            d.polygon([(-9, -9), (x + sl, -9), (x - sl, H + 9), (-9, H + 9)] if left else [(x + sl, -9), (W + 9, -9), (W + 9, H + 9), (x - sl, H + 9)], fill=255)
+            res = self._masked(im, m)
+            line = Image.new("L", (W, H))
+            ImageDraw.Draw(line).line((x + sl, 0, x - sl, H), fill=255, width=max(2, u // 34))
+            fade = Image.new("L", (1, H))
+            for y in range(H):
+                fade.putpixel((0, y), int(255 * math.sin(math.pi * (y + .5) / H) ** .6))
+            line = ImageChops.multiply(line, fade.resize((W, H)))
+            for c, k, g in (((255, 200, 60), .05, 2.2), ((255, 255, 235), .006, 1.3)):
+                lay = Image.new("RGBA", (W, H), c + (0,))
+                lay.putalpha(line.filter(ImageFilter.GaussianBlur(u * k)).point(lambda p, g=g: min(255, int(p * g))))
+                res.alpha_composite(lay)
+            self._stars(res, v, 8, lambda r, q: (x - (1 if left else -1) * u * (.03 + .3 * q) * r.random() + u * r.uniform(-.06, .06), H * r.uniform(.05, .95)))
+            return res
+        if kind == "iris":
+            R = math.hypot(W, H) / 2 * (_back(v, .8) if not out else v ** 1.3)
+            m = Image.new("L", (W, H))
+            bx = (W / 2 - R, H / 2 - R, W / 2 + R, H / 2 + R)
+            ImageDraw.Draw(m).ellipse(bx, fill=255)
+            res = self._masked(im, m.filter(ImageFilter.GaussianBlur(u * .006)))
+            if 2 < R < math.hypot(W, H) / 2 * .97:
+                ring = Image.new("L", (W, H))
+                ImageDraw.Draw(ring).ellipse(bx, outline=255, width=max(2, u // 28))
+                near = self.s.frame(0).getchannel("A").filter(ImageFilter.GaussianBlur(u * .03)).point(lambda p: min(255, p * 3))
+                for c, k, g in (((255, 190, 50), .025, 1.6), ((255, 255, 230), .004, 1)):
+                    lay = Image.new("RGBA", (W, H), c + (0,))
+                    lay.putalpha(ImageChops.multiply(near, ring.filter(ImageFilter.GaussianBlur(u * k)).point(lambda p, g=g: min(255, int(p * g)))))
+                    res.alpha_composite(lay)
+            return res
+        if kind == "wavy":
+            res, h = Image.new("RGBA", (W, H)), max(1, H // 64)
+            for y in range(0, H, h):
+                dx = u * .3 * w ** 1.5 * math.sin(y / H * 11 + v * 12)
+                res.paste(im.crop((0, y, W, min(H, y + h))), (int(dx), y))
+            return self._fade(res, min(1, v * 1.8))
+        if kind == "flash":
+            a = im.getchannel("A")
+            res = Image.new("RGBA", (W, H))
+            k = min(1, .25 + .75 * _back(min(1, v / .35), 1))
+            p = min(1, v / .25) * (1 if v < .4 else 1 - (v - .4) / .6)
+            glow = Image.new("RGBA", (W, H), (255, 214, 90, 0))
+            glow.putalpha(a.filter(ImageFilter.GaussianBlur(u * .05)).point(lambda q: min(255, int(q * 1.7 * p))))
+            res.alpha_composite(glow)
+            if v > .3:
+                res.alpha_composite(im)
+            white = Image.new("RGBA", (W, H), (255, 255, 250, 0))
+            white.putalpha(a.point(lambda q: int(q * p)))
+            res.alpha_composite(white)
+            if v < .75:
+                self._stars(res, v, 8)
+            return res if k > .995 else self._put(res, kx=k, ky=k)
+        if kind == "jelly":
+            k = max(.03, _spring(min(1, v * 1.05)))
+            return self._put(im, kx=max(.3, min(1.12, 2 - k)) if k > .6 else .5 + .6 * k, ky=min(1.1, k), foot=True)
+        if kind == "glitch":
+            r = random.Random(int(v * 13))
+            d = int(u * .09 * w * r.choice((-1, 1)))
+            ch = im.split()
+            sh = [ImageChops.offset(c, d * s, 0) for c, s in ((ch[0], 1), (ch[1], 0), (ch[2], -1))]
+            al = [ImageChops.offset(ch[3], d * s, 0) for s in (1, 0, -1)]
+            sh = [ImageChops.multiply(c, a) for c, a in zip(sh, al)]
+            res = Image.merge("RGBA", (*sh, ImageChops.lighter(ImageChops.lighter(al[0], al[1]), al[2])))
+            res = Image.blend(res, im, v ** 3)
+            for _ in range(int(7 * w) + 1):
+                y, h = r.randrange(H), r.randint(H // 24 + 1, H // 7 + 1)
+                box = (0, y, W, min(H, y + h))
+                p = res.crop(box)
+                res.paste((0, 0, 0, 0), box)
+                res.paste(p, (int(u * .28 * w * r.uniform(-1, 1)), y))
+            return self._fade(res, 1 if v > .55 else r.choice((.25, .7, 1)))
+        if kind == "burn":
+            m, big = self._map("burn")
+            edge = int(v * 1.25 * 255) - 30
+            res = self._masked(im, big.point(lambda p: 255 if p < edge else 0))
+            a = im.getchannel("A")
+            for c, lo, hi in (((60, 20, 6), -20, 3), ((255, 92, 12), -9, 6), ((255, 226, 110), -1, 6)):
+                lay = Image.new("RGBA", (W, H), c + (0,))
+                lay.putalpha(ImageChops.multiply(a, big.point(lambda p, lo=lo, hi=hi: 255 if edge + lo < p < edge + hi else 0).filter(ImageFilter.GaussianBlur(u * .005))))
+                res.alpha_composite(lay)
+            r, n = random.Random(int(v * 30)), max(7, 7 * W // H)
+            line = min(H - 1, int(H * (1 - min(1, max(0, (edge / 255 - .14) / .72)))))      # yonayotgan chiziq: pastdan tepaga emas, tepadan pastga
+            for i in range(n):
+                x = W * (i + .5) / n + u * r.uniform(-.03, .03)
+                if v > .06 and a.getpixel((min(W - 1, max(0, int(x))), line)) > 90:
+                    stamp(res, sprite("flame", u * r.uniform(.16, .28)), x, line - u * .05)
+            for i in range(10):
+                q = (w * 2 + r.random()) % 1
+                stamp(res, sprite("dot", u * .025, "#ffb13a"), W * r.uniform(.15, .85), line - u * .4 * q, 0, 1 - q)
+            return res
+        if kind == "smoke":
+            b = im.filter(ImageFilter.GaussianBlur(u * .09 * w)) if w > .05 else im
+            k = 1 - .2 * w
+            g = Image.merge("RGBA", (*[c.point(lambda p: int(p + (225 - p) * w * .8)) for c in b.split()[:3]], b.getchannel("A")))
+            if w > .05:                                      # chetlari tekis kesilib qolmasin
+                c, m = int(u * .16), Image.new("L", (W, H))
+                ImageDraw.Draw(m).rounded_rectangle((c, c, W - c, H - c), int(u * .3), fill=255)
+                m = m.filter(ImageFilter.GaussianBlur(u * .07))
+                g = self._masked(g, m.point(lambda p: int(255 - (255 - p) * min(1, w * 2))))
+            return self._put(g, y=-H * .2 * w * w, kx=k, ky=k, rot=6 * w if W == H else 0, op=min(1, v * 1.5))
+        if kind == "balloon":
+            return self._put(im, x=u * .1 * math.sin(w * 8), y=-H * 1.15 * w ** 1.7, kx=1 - .25 * w, ky=1 - .25 * w, rot=(10 if W == H else 1.5) * math.sin(w * 8 + 1))
+        if kind == "tv":
+            q = im.copy()
+            a = q.getchannel("A")
+            lit = Image.new("RGBA", (W, H), (235, 250, 255, 0))
+            lit.putalpha(a.point(lambda p: int(p * min(1, w * 1.5))))
+            q.alpha_composite(lit)
+            if w < .5:
+                return self._put(q, kx=1 + .08 * w, ky=max(.03, 1 - (w / .5) ** .7))
+            return self._put(q, kx=max(.02, 1.04 * (1 - (w - .5) / .5) ** 1.5), ky=.03)
+        return im
+
+
+def letter_pose(kind, v, k, cap, H, out, r):
+    """Vektor harfning holati: (dx, dy, x%, y%, burilish, ko'rinish). v: 0 yo'q, 1 joyida."""
+    w = 1 - v
+    g = w * w
+    fade = min(1, v * 3)
+    b = 1 - _back(v, 2.2)
+    if kind == "drop":
+        return (0, H * .8 * g, 1, 1, 50 * g * r, fade) if out else (0, -H * .8 * (1 - _bounce(v)), 1, 1, 0, fade)
+    if kind == "rocket":
+        return (0, -H * .9 * g + cap * .2 * math.sin(math.pi * min(1, w * 3)) * (w < .34), 1 - .2 * w, 1 + .35 * w, 0, fade) if out else (0, H * .8 * b, 1, 1 + .2 * w, 0, fade)
+    if kind in ("left", "right"):
+        d = -1 if kind == "left" else 1
+        return d * cap * 2.6 * (g if out else b), 0, 1, 1, d * 25 * (g if out else b), fade
+    if kind in ("pop", "iris"):
+        s = max(0, 1 - g if out else _spring(v))
+        return 0, 0, s, s, 0, 1
+    if kind == "spin":
+        s = max(0, 1 - g if out else _back(v, 1.4))
+        return 0, 0, s, s, 360 * (g if out else -g), 1
+    if kind == "flip":
+        return 0, 0, math.cos(math.pi * 1.5 * (w if out else g)) * (.6 + .4 * v), .6 + .4 * v, 0, fade
+    if kind in ("dust", "pieces"):
+        a = r * 9
+        R = cap * (1.5 if kind == "pieces" else .9) * (w if out else g)
+        return math.cos(a) * R + (R * .5 if kind == "dust" else 0), math.sin(a) * R + (cap * 1.1 * g if out and kind == "pieces" else 0), 1 - .7 * w, 1 - .7 * w, 220 * r * (w if out else g), fade
+    if kind == "wavy":
+        return cap * .25 * math.sin(v * 12) * w, cap * .9 * w * math.cos(v * 9), 1, 1, 12 * math.sin(v * 12) * w, fade
+    if kind == "flash":
+        return 0, 0, 1 + 1.1 * g, 1 + 1.1 * g, 0, v
+    if kind == "jelly":
+        s = _spring(v)
+        return 0, cap * .5 * (1 - s), max(.2, 2 - s) if s > .6 else .5 + s, s, 0, fade
+    if kind == "glitch":
+        j = math.sin(int(v * 9) * 7.3 + r * 5)
+        return cap * .5 * j * w, cap * .12 * j * w, 1, 1, 0, 1 if v > .6 else .35 + .65 * (j > 0)
+    if kind == "burn":
+        return cap * .1 * math.sin(w * 20), -cap * .5 * w, 1 - .5 * w, 1 - .2 * w, 0, v
+    if kind == "smoke":
+        return cap * .25 * math.sin(w * 5 + r), -cap * .9 * w, 1 + .5 * w, 1 + .5 * w, 15 * r * w, v ** 1.5
+    if kind == "balloon":
+        return cap * .25 * math.sin(w * 7 + r * 3), -H * .85 * w ** 1.7, 1, 1, 14 * math.sin(w * 7), fade
+    if kind == "tv":
+        return 0, 0, (1 + .2 * w if w < .6 else 1.12 * (1 - (w - .6) / .4)), max(.04, 1 - w / .6), 0, 1
+    return 0, 0, 1, 1, 0, v                                  # none, wand: harfma-harf
+
+
+def letter_show(x, y, k, cap, H, show, r):
+    """Harf qatlami uchun kalit kadrlar: turadi, ketadi, qaytadan paydo bo'ladi. (joy, kattalik, ko'rinish, burilish, surilish)."""
+    a, b = INS[show[0]][1], OUTS[show[1]][1]
+    lin = {"i": {"x": 1, "y": 1}, "o": {"x": 0, "y": 0}}
+    pts = [(0, (0, 0, 1, 1, 0, 1))]
+    t0, d = 44 + int(16 * k), 26 if b != "none" else 6
+    t1, e = 92 + int(26 * k), 36 if a != "none" else 6
+    pts += [(t0 + d * i // 9, letter_pose(b, 1 - i / 9, k, cap, H, True, r)) for i in range(9)]
+    pts += [(t0 + d, (0, 0, .01, .01, 0, 0)), (t1, (0, 0, .01, .01, 0, 0))]
+    pts += [(t1 + 1 + e * i // 13, letter_pose(a, i / 13, k, cap, H, False, r)) for i in range(1, 13)]
+    pts.append((t1 + 1 + e, (0, 0, 1, 1, 0, 1)))
+    clean_, last = [], -1
+    for t, p in pts:
+        if t > last:
+            clean_.append((t, p))
+            last = t
+    one = _one(lin)
+    pos = [_key(t, [round(x + p[0], 1), round(y + p[1], 1), 0], lin) for t, p in clean_] + [_end([round(x, 1), round(y, 1), 0])]
+    sc = [_key(t, [round(p[2] * 100), round(p[3] * 100), 100], lin) for t, p in clean_] + [_end([100, 100, 100])]
+    op = [_key(t, [round(100 * max(0, min(1, p[5])))], one) for t, p in clean_] + [_end([100])]
+    rot = [_key(t, [round(p[4])], one) for t, p in clean_] + [_end([0])]
+    return pos, sc, op, rot if any(p[4] for _, p in clean_) else None, [p[0] for _, p in clean_]
+
+
+_demo, _demo_lock = {}, threading.Lock()
+
+
+def show_demo(which):
+    """Hamma harakatlar bitta jonli rasmda (MP4). Bir marta chiziladi."""
+    with _demo_lock:
+        if which in _demo:
+            return _demo[which]
+        names, c, lab, cols, fps = (INS, OUTS)[which], 132, 26, 4, 15
+        ids = list(range(1, len(names))) 
+        rows = -(-len(ids) // cols)
+        W, H = cols * c, rows * (c + lab)
+        bg = Image.new("RGB", (W, H), (24, 34, 58))
+        d = ImageDraw.Draw(bg)
+        for k, i in enumerate(ids):
+            x, y = k % cols * c, k // cols * (c + lab)
+            d.rounded_rectangle((x + 3, y + 3, x + c - 3, y + c + lab - 3), 14, fill=(44, 62, 96))
+            d.text((x + c / 2, y + c + 8), names[i][0].split(" ", 1)[1], font=font("mont.ttf", 13), fill=(255, 205, 60), anchor="mm")
+
+        class Pic:
+            W = H = 112
+
+            def frame(self, t):
+                return pic.copy()
+        pic = Image.new("RGBA", (112, 112))
+        stamp(pic, sprite("heart" if which == 0 else "crown", 84, "#ff3d78"), 56, 56)
+        shows = [Show(Pic(), 0 if which else i, i if which else 0) for i in ids]
+        with tempfile.TemporaryDirectory() as tmp:
+            src, out = os.path.join(tmp, "a.raw"), os.path.join(tmp, "a.mp4")
+            with open(src, "wb") as f:
+                for i in range(30):
+                    sec, im = i / fps, bg.copy()
+                    for k, s in enumerate(shows):
+                        if which:
+                            v = 1 if sec < .5 else 1 - (sec - .5) / .9
+                            v = v if sec < 1.4 else 0
+                        else:
+                            v = 0 if sec < .15 else min(1, (sec - .15) / 1.0)
+                        if v > .01:
+                            p = pic if v >= 1 else s.fx(pic.copy(), names[ids[k]][1], v, bool(which))
+                            im.paste(p, (k % cols * c + 10, k // cols * (c + lab) + 8), p)
+                    f.write(im.tobytes())
+            subprocess.run([ffmpeg_path(), "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps), "-i", src, "-an", "-c:v", "libx264",
+                            "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", "-threads", "1", "-movflags", "+faststart", out], check=True, capture_output=True, timeout=300)
+            with open(out, "rb") as f:
+                _demo[which] = f.read()
+        return _demo[which]
+
+
+def steady(style):
+    """Paydo bo'lish alohida tanlansa, uslubning o'zidagi uchib kelish o'chadi."""
+    s = dict(style_of(style))
+    if s.get("move") == "fly":
+        s["move"] = "wave"
+    return s
 
 
 # ================================================================ Telegram
@@ -2080,6 +2544,8 @@ def warm():
     try:
         fonttools()
         lottie()
+        show_demo(0)
+        show_demo(1)
     except Exception:
         log.exception("TGS kutubxonasi o'rnatilmadi, emojilarning rasmchasi ishlatiladi")
 
@@ -2436,7 +2902,8 @@ def main():
             await bot.send_message(chat_id, "Nima yasaymiz?", reply_markup=kind_kb("new"))
         else:
             ud["style"] = f"P:{step[1]}:{step[2]}:{step[3]}"
-            await ask_pack(context, chat_id, q.from_user.id, "s" if int(step[1]) == STICKER else "e")
+            ud["show"] = None
+            await ask_show(context, chat_id, 0, "s" if int(step[1]) == STICKER else "e")
 
     async def on_video(update, context):
         m = update.message
@@ -2537,7 +3004,54 @@ def main():
         """Stiker yoki emoji tanlandi: qaysi to'plamga?"""
         q, ud, bot = update.callback_query, context.user_data, context.bot
         await q.answer()
-        await ask_pack(context, q.message.chat_id, q.from_user.id, q.data[2])
+        ud["show"] = None
+        if ud.get("text") and ud.get("style") not in (None, "all") and not str(ud["style"]).startswith("T") or ud.get("photo") and ud.get("style") is not None:
+            await ask_show(context, q.message.chat_id, 0, q.data[2])
+        else:
+            await ask_pack(context, q.message.chat_id, q.from_user.id, q.data[2])
+
+    async def ask_show(context, chat_id, which, kind, first=0):
+        """which 0: paydo bo'lishi, 1: ketishi."""
+        ud, bot, names = context.user_data, context.bot, (INS, OUTS)[which]
+        pre = f"i:{kind}:" if which == 0 else f"o:{kind}:{first}:"
+        b = [B(names[i][0], callback_data=pre + str(i)) for i in range(1, len(names))]
+        rows = [b[i:i + 3] for i in range(0, len(b), 3)]
+        rows.append([B("🎲 Tasodifiy", callback_data=pre + "r"), B("⏹ Oddiy", callback_data=pre + "0")])
+        if which == 0:
+            last = ud.get("last_show")
+            if last:
+                rows.insert(0, [B(f"🔁 Oldingidek: {INS[last[0]][0]} / {OUTS[last[1]][0]}", callback_data=f"o:{kind}:{last[0]}:{last[1]}")])
+            rows.append([B("⏭ Kerak emas, shundoq qilaver", callback_data=f"o:{kind}:0:0")])
+        text = "1️⃣ Qanday paydo bo'lsin? 👇" if which == 0 else "2️⃣ Endi qanday ketsin? 👇"
+        try:
+            ids = context.bot_data.setdefault("demo", {})
+            mp4 = ids.get(which)
+            if not mp4:
+                mp4 = await asyncio.wait_for(asyncio.to_thread(show_demo, which), 60)
+            m = await bot.send_animation(chat_id, mp4, filename="harakatlar.mp4", caption=text, reply_markup=KB(rows), **KW)
+            if m.animation:
+                ids[which] = m.animation.file_id
+        except Exception:
+            log.exception("Harakatlar namunasi yuborilmadi")
+            await bot.send_message(chat_id, text, reply_markup=KB(rows))
+
+    async def on_show(update, context):
+        q, ud = update.callback_query, context.user_data
+        await q.answer()
+        chat_id, step = q.message.chat_id, q.data.split(":")
+        if ud.get("style") is None or not (ud.get("text") or ud.get("photo")):
+            await context.bot.send_message(chat_id, HELLO)
+            return
+        names = INS if step[0] == "i" else OUTS
+        k = random.randrange(1, len(names)) if step[-1] == "r" else min(int(step[-1]), len(names) - 1)
+        if step[0] == "i":
+            await ask_show(context, chat_id, 1, step[1], k)
+            return
+        a = min(int(step[2]), len(INS) - 1)
+        ud["show"] = (a, k) if a or k else None
+        if ud["show"]:
+            ud["last_show"] = ud["show"]
+        await ask_pack(context, chat_id, q.from_user.id, step[1])
 
     async def ask_pack(context, chat_id, uid, kind):
         ud, bot = context.user_data, context.bot
@@ -2591,6 +3105,7 @@ def main():
         ud, bot = context.user_data, context.bot
         text, photo, style = ud.get("text"), ud.get("photo"), ud.get("style")
         clip, sec = ud.get("clip"), ud.get("clip_sec")
+        show = ud.get("show") if not clip and style != "all" else None
         if style is None or not (text or photo or clip):
             await bot.send_message(chat_id, HELLO)
             return
@@ -2600,7 +3115,7 @@ def main():
         ud["busy"] = True
         msg = None
         try:
-            msg = await bot.send_message(chat_id, "Navbatga qo'yildi... ⏳" if lock.locked() else "Yasayapman... ⏳ 5–10 daqiqa kuting." if style == "all" else "Yasayapman... ⏳ 2–4 daqiqa kuting." if clip else "Yasayapman... ⏳ 1–2 daqiqa kuting.")
+            msg = await bot.send_message(chat_id, "Navbatga qo'yildi... ⏳" if lock.locked() else "Yasayapman... ⏳ 5–10 daqiqa kuting." if style == "all" else "Yasayapman... ⏳ 2–4 daqiqa kuting." if clip or show else "Yasayapman... ⏳ 1–2 daqiqa kuting.")
             async with lock:
                 jobs = list(range(len(STYLES))) if style == "all" else [int(style) if str(style).isdigit() else style]
                 raw = None
@@ -2621,19 +3136,26 @@ def main():
                     fmt = StickerFormat.VIDEO
                     if str(j).startswith("P:"):
                         _, n, cut, move = j.split(":")
-                        vids, moving = await asyncio.to_thread(picture_emoji, raw, int(n), cut, int(move))
+                        vids, moving = await asyncio.to_thread(picture_emoji, raw, int(n), cut, int(move), show)
                         emo, fmt, cols = MOVES_E[int(move)][1], StickerFormat.VIDEO if moving else StickerFormat.STATIC, int(n) if int(n) < STICKER else 0
                     elif text and vector_look(j, kind):
-                        vids, emo, fmt = await asyncio.to_thread(vector_text, text, j, kind), style_of(j)["emo"], StickerFormat.ANIMATED
+                        emo = style_of(j)["emo"]
+                        try:
+                            vids, fmt = await asyncio.to_thread(vector_text, text, j, kind, show), StickerFormat.ANIMATED
+                        except TemplateError:
+                            if not show:
+                                raise
+                            vids = await asyncio.to_thread(lettering_videos, text, j, kind, show)      # uzun so'z: video qilib
                     elif clip:
                         vids, emo = await asyncio.to_thread(clip_video, raw, j, kind, sec), SHAPES[j][1]
                     elif photo:
                         if not isinstance(j, int) and ud.get("cut"):
                             raw = await asyncio.to_thread(shaped_png, raw, ud["cut"])
-                        scene = await asyncio.to_thread(Picture if isinstance(j, int) else StyledPicture, raw, j, 200 if kind == "e" else 512)
+                        scene = await asyncio.to_thread(Picture if isinstance(j, int) else StyledPicture, raw, steady(j) if show and not isinstance(j, int) else j, 200 if kind == "e" else 512)
+                        scene = Show(scene, *show) if show else scene
                         vids, emo = await asyncio.to_thread(make_videos, scene, 1 if kind == "e" else 0), MOTIONS[j][1] if isinstance(j, int) else "🎨"
                     else:
-                        vids, emo = await asyncio.to_thread(lettering_videos, text, j, kind), style_of(j)["emo"]
+                        vids, emo = await asyncio.to_thread(lettering_videos, text, j, kind, show), style_of(j)["emo"]
                     parts = len(vids)
                     if text or photo and not isinstance(j, int) and not j.startswith("P:"):
                         vids = [await asyncio.to_thread(sign, v, j) for v in vids]
@@ -2759,6 +3281,7 @@ def main():
     app.add_handler(CallbackQueryHandler(on_move, pattern=r"^p:", block=False))
     app.add_handler(CallbackQueryHandler(on_accept, pattern=r"^a:"))
     app.add_handler(CallbackQueryHandler(on_kind, pattern=r"^k:[es]$", block=False))
+    app.add_handler(CallbackQueryHandler(on_show, pattern=r"^(i:[es]:(\d{1,2}|r)|o:[es]:\d{1,2}:(\d{1,2}|r))$", block=False))
     app.add_handler(CallbackQueryHandler(on_target, pattern=r"^d:[es]:(\d{1,2}|new|auto)$", block=False))
     app.add_handler(CallbackQueryHandler(on_again, pattern=r"^again$"))
     app.add_handler(CallbackQueryHandler(on_new, pattern=r"^new$"))
